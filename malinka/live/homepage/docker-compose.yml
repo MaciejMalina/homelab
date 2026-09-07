@@ -1,0 +1,13 @@
+services:
+  homepage:
+    image: ghcr.io/gethomepage/homepage:latest
+    container_name: homepage
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - HOMEPAGE_ALLOWED_HOSTS=198.51.100.10,198.51.100.10:3000,192.0.2.169,192.0.2.169:3000,home.example.duckdns.org
+    volumes:
+      - /home/macmal/homepage/config:/app/config
+      - /home/macmal/homepage/config/images:/app/public/custom
+      - /var/run/docker.sock:/var/run/docker.sock:ro
