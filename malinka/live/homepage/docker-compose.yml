@@ -2,13 +2,18 @@ services:
   homepage:
     image: ghcr.io/gethomepage/homepage:latest
     container_name: homepage
+    # Host ma w resolv.conf tylko DNS Tailscale (100.100.100.100) — wewnętrzny DNS Dockera go nie używa
+    # (SERVFAIL dla api.open-meteo.com, 2026-10-27). Najpierw AdGuard na malince, potem Cloudflare.
+    dns:
+      - 192.0.2.10
+      - 1.1.1.1
     restart: unless-stopped
-    env_file:
-      - .env
     ports:
       - "3000:3000"
+    env_file:
+      - config/homepage.env
     environment:
-      - HOMEPAGE_ALLOWED_HOSTS=198.51.100.10,198.51.100.10:3000,192.0.2.169,192.0.2.169:3000,home.example.duckdns.org
+      - HOMEPAGE_ALLOWED_HOSTS=198.51.100.10,198.51.100.10:3000,192.0.2.10,192.0.2.10:3000,home.example.duckdns.org
     volumes:
       - /home/macmal/homepage/config:/app/config
       - /home/macmal/homepage/config/images:/app/public/custom
