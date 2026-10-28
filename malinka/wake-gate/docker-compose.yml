@@ -23,7 +23,7 @@ services:
     ports:
       - "8098:8098"
     environment:
-      - SERVER_IP=192.0.2.162
+      - SERVER_IP=192.0.2.11
       - SERVER_MAC=AA:BB:CC:DD:EE:FF
       - CHECK_PORT=8096
       - TARGET_URL=https://serwer.CHANGE-ME.ts.net:8096
