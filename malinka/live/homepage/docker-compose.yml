@@ -13,7 +13,7 @@ services:
     env_file:
       - config/homepage.env
     environment:
-      - HOMEPAGE_ALLOWED_HOSTS=198.51.100.10,198.51.100.10:3000,192.0.2.10,192.0.2.10:3000,home.example.duckdns.org
+      - HOMEPAGE_ALLOWED_HOSTS=${HOMEPAGE_ALLOWED_HOSTS}   # z .env obok (adresy + domena, poza repo)
     volumes:
       - /home/macmal/homepage/config:/app/config
       - /home/macmal/homepage/config/images:/app/public/custom
