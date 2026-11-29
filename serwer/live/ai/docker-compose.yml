@@ -2,7 +2,10 @@ version: '3.8'
 
 services:
   ollama:
-    image: ollama/ollama:latest
+    # Wersja przypięta. Ollama 0.40 dla GTX 960 (compute 5.2) wymaga sterownika NVIDIA >= 570.
+    # Na serwerze 580 z repo NVIDIA debian12 (2026-11-29, skrypty serwer/aktualizacja-debian13/4 i 5) - liczy na GPU.
+    # 590+ nie obsługuje już Maxwella. Po każdej zmianie wersji sprawdzić `ollama ps` (PROCESSOR = GPU).
+    image: ollama/ollama:0.40.17
     container_name: ai_ollama
     restart: unless-stopped
     ports:
