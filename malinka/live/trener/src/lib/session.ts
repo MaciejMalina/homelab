@@ -21,7 +21,7 @@ export interface ItemDTO {
   kind: Kind;
   /** czy ćwiczenie ma zdjęcia/instrukcję z biblioteki */
   info: boolean;
-  /** pierwsze zdjęcie z biblioteki (ścieżka względem IMG_BASE) — miniatura w karcie */
+  /** miniatura ćwiczenia (pełny adres) */
   thumb: string | null;
   /** numer superserii albo null */
   superset: number | null;
@@ -68,7 +68,7 @@ export async function loadSession(id: number): Promise<SessionDTO | null> {
       name: e.exercise.name,
       category: e.exercise.category,
       kind: asKind(e.exercise.kind),
-      info: !!(e.exercise.images || e.exercise.instructions),
+      info: !!(e.exercise.images || e.exercise.instructions || e.exercise.gif),
       thumb: firstImage(e.exercise.images),
       superset: e.superset,
       rest: e.exercise.rest,
@@ -92,7 +92,7 @@ export async function loadSession(id: number): Promise<SessionDTO | null> {
   };
 }
 
-/** Pierwsza ścieżka z JSON-a zdjęć ćwiczenia */
+/** Pierwszy adres z JSON-a zdjęć ćwiczenia (miniatura) */
 export function firstImage(images: string | null | undefined): string | null {
   if (!images) return null;
   try {
