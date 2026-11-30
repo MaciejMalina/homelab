@@ -112,8 +112,14 @@ model Exercise {
   equipment    String  @default("")
   muscles      String  @default("")
   level        String  @default("")
-  /// JSON: ścieżki zdjęć w repo free-exercise-db
+  /// id w ExerciseDB (animacje GIF, instrukcje PL)
+  dbId         String? @unique
+  /// JSON: pełne adresy zdjęć (miniatura ExerciseDB albo zdjęcia free-exercise-db)
   images       String?
+  /// pełny adres animacji GIF z ExerciseDB
+  gif          String?
+  /// 3 klasyk, 2 popularne, 1 zwykłe, 0 rzadkie (pokazywane tylko przy wyszukiwaniu)
+  pop          Int     @default(1)
   /// JSON: kroki wykonania (po angielsku)
   instructions String?
   createdAt    DateTime @default(now())

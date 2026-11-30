@@ -4,7 +4,7 @@ import { monthMarks, muscleLoad, trainedExercises, weekStreak } from "@/lib/prog
 import { MUSCLES } from "@/lib/muscles";
 import { prisma } from "@/lib/db";
 import { addDays, fmtDate, todayPL, weekStart, weekdayIdx } from "@/lib/time";
-import { IMG_BASE, KIND_LABEL } from "@/lib/kinds";
+import { KIND_LABEL } from "@/lib/kinds";
 import BodyMap from "@/components/BodyMap";
 import { Spark } from "@/components/LineChart";
 import Icon from "@/components/Icon";
@@ -136,7 +136,7 @@ async function Cwiczenia() {
         return (
           <Link key={e.id} href={`/postepy/${e.id}`} className="card link exrow" style={{ padding: 12 }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <span className={`thumb sm ${t ? "" : "none"}`}>{t ? <img src={IMG_BASE + t} alt="" loading="lazy" /> : e.name[0]}</span>
+            <span className={`thumb sm ${t ? "" : "none"}`}>{t ? <img src={t} alt="" loading="lazy" /> : e.name[0]}</span>
             <span className="grow">
               <b>{e.name}</b>
               <span className="small mut">{e.best || KIND_LABEL[e.kind]} · {e.sessions}× · {fmtDate(e.last)}</span>

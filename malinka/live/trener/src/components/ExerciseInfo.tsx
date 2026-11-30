@@ -1,7 +1,9 @@
 "use client";
-// Karta ćwiczenia: zdjęcia i instrukcja z biblioteki free-exercise-db (zdjęcia ładowane z GitHuba dopiero tutaj)
+// Karta ćwiczenia: animacja (ExerciseDB) albo zdjęcia (stara biblioteka), mięśnie, sprzęt, instrukcja.
+// Media ładowane z GitHuba dopiero tutaj.
 import { useEffect, useState } from "react";
-import { IMG_BASE, KIND_LABEL, asKind } from "@/lib/kinds";
+import { KIND_LABEL, asKind } from "@/lib/kinds";
+import Icon from "./Icon";
 
 interface Full {
   id: number;
@@ -13,6 +15,7 @@ interface Full {
   muscles: string;
   level: string;
   images: string[];
+  gif: string | null;
   instructions: string[];
 }
 
@@ -21,15 +24,21 @@ const POZIOM: Record<string, string> = { beginner: "początkujący", intermediat
 export default function ExerciseInfo({ id, onClose }: { id: number; onClose: () => void }) {
   const [e, setE] = useState<Full | null>(null);
   const [img, setImg] = useState(0);
+  const [gifOk, setGifOk] = useState(true);
   useEffect(() => {
     fetch(`/api/exercises/${id}`).then((r) => r.json()).then(setE).catch(() => {});
   }, [id]);
-  // dwa zdjęcia z bazy = pozycja startowa i końcowa — przełączamy je jak animację
+  // stara biblioteka: dwa zdjęcia = pozycja startowa i końcowa — przełączamy je jak animację
   useEffect(() => {
-    if (!e || e.images.length < 2) return;
+    if (!e || e.gif || e.images.length < 2) return;
     const t = setInterval(() => setImg((i) => (i + 1) % e.images.length), 1200);
     return () => clearInterval(t);
   }, [e]);
+  const media = e?.gif && gifOk ? e.gif : e?.images[img];
+  const [glowne, pomocnicze] = (() => {
+    const m = (e?.muscles ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    return [m.filter((x) => !x.startsWith("(")), m.filter((x) => x.startsWith("(")).map((x) => x.replace(/[()]/g, ""))];
+  })();
   return (
     <>
       <div className="sheet-bg" onClick={onClose} style={{ zIndex: 50 }} />
@@ -39,34 +48,37 @@ export default function ExerciseInfo({ id, onClose }: { id: number; onClose: () 
             <h3 style={{ margin: 0 }}>{e?.name ?? "…"}</h3>
             {e?.nameEn && <div className="small mut">{e.nameEn}</div>}
           </div>
-          <button onClick={onClose}>✕</button>
+          <button className="ibtn" onClick={onClose} aria-label="Zamknij"><Icon name="close" size={18} /></button>
         </div>
         {e && (
           <>
-            <div className="row small" style={{ margin: "8px 0" }}>
+            {media && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={media}
+                alt={e.name}
+                onError={() => e.gif && setGifOk(false)}
+                style={{ width: "100%", borderRadius: 14, marginTop: 12, background: "#fff", aspectRatio: "1 / 1", objectFit: "contain", maxHeight: 360 }}
+              />
+            )}
+            <div className="row small" style={{ margin: "10px 0 6px" }}>
               <span className="tag acc">{KIND_LABEL[asKind(e.kind)]}</span>
               <span className="tag">{e.category}</span>
               {e.equipment && <span className="tag">{e.equipment}</span>}
               {e.level && <span className="tag">{POZIOM[e.level] ?? e.level}</span>}
             </div>
-            {e.muscles && <div className="small mut">Mięśnie: {e.muscles}</div>}
-            {e.images.length > 0 && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={IMG_BASE + e.images[img]}
-                alt={e.name}
-                style={{ width: "100%", borderRadius: 12, marginTop: 10, background: "#fff", aspectRatio: "4 / 3", objectFit: "contain" }}
-              />
-            )}
+            {glowne.length > 0 && <div className="small"><b>Mięśnie:</b> {glowne.join(", ")}</div>}
+            {pomocnicze.length > 0 && <div className="small mut">Pomocniczo: {pomocnicze.join(", ")}</div>}
             {e.instructions.length > 0 && (
               <>
-                <h2 style={{ marginTop: 14 }}>Jak wykonać <span className="small">(EN)</span></h2>
+                <h2 style={{ marginTop: 16, fontSize: 16 }}>Jak wykonać</h2>
                 <ol style={{ paddingLeft: 20, margin: 0 }} className="small">
                   {e.instructions.map((s, i) => <li key={i} style={{ marginBottom: 6 }}>{s}</li>)}
                 </ol>
               </>
             )}
-            {!e.images.length && !e.instructions.length && <p className="mut small">Brak opisu w bazie dla tego ćwiczenia.</p>}
+            {!media && !e.instructions.length && <p className="mut small">Brak opisu w bazie dla tego ćwiczenia.</p>}
+            {e.gif && <div className="small mut" style={{ marginTop: 10 }}>Animacja: © Gym visual (gymvisual.com), baza ExerciseDB</div>}
           </>
         )}
       </div>

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { exerciseHistory } from "@/lib/progress";
 import { fmtDate } from "@/lib/time";
-import { IMG_BASE, KIND_LABEL, fmtSec } from "@/lib/kinds";
+import { KIND_LABEL, fmtSec } from "@/lib/kinds";
 import LineChart, { type Pt } from "@/components/LineChart";
 import Icon from "@/components/Icon";
 
@@ -46,7 +46,7 @@ export default async function Cwiczenie({ params, searchParams }: { params: Prom
       <Link href="/postepy?tab=cwiczenia" className="mut small row" style={{ gap: 4 }}><Icon name="back" size={16} /> Ćwiczenia</Link>
       <div className="exrow" style={{ margin: "10px 0 14px" }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <span className={`thumb ${img ? "" : "none"}`}>{img ? <img src={IMG_BASE + img} alt="" /> : e.name[0]}</span>
+        <span className={`thumb ${img ? "" : "none"}`}>{img ? <img src={img} alt="" /> : e.name[0]}</span>
         <div className="grow">
           <h1 style={{ margin: 0, fontSize: 22 }}>{e.name}</h1>
           <div className="small mut">{e.category} · {KIND_LABEL[e.kind]}{e.muscles ? ` · ${e.muscles}` : ""}</div>

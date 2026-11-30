@@ -16,7 +16,7 @@ const arr = (s: string | null) => {
 export async function GET(_: Request, { params }: Ctx) {
   const e = await prisma.exercise.findUnique({ where: { id: Number((await params).id) } });
   if (!e) return Response.json({ error: "Nie znaleziono" }, { status: 404 });
-  return Response.json({ ...e, kind: asKind(e.kind), images: arr(e.images), instructions: arr(e.instructions) });
+  return Response.json({ ...e, kind: asKind(e.kind), images: arr(e.images), instructions: arr(e.instructions), gif: e.gif });
 }
 
 /** Zmiana typu serii (np. gdy appka źle zgadła dla nowego ćwiczenia) */

@@ -179,7 +179,7 @@ export async function buildContext(opts: { days?: number } = {}) {
 
   out.push(`\n## Katalog ćwiczeń (preferowane nazwy; typ serii w nawiasie)`);
   out.push(CORE_NAMES.map((c) => `${c.name} [${KIND_LABEL[c.kind]}]`).join("; "));
-  out.push(`(Można użyć też innych ćwiczeń z biblioteki ~900 pozycji, np. po polsku „Rosyjskie skręty”, „Deska bokiem”, „Wspinanie po linie”.)`);
+  out.push(`(Można użyć też innych ćwiczeń z biblioteki ExerciseDB ~1300 pozycji, po polsku albo angielsku, np. „Rosyjskie skręty”, „Deska bokiem”, „Wspinanie po linie”, „Dumbbell incline bench press”.)`);
 
   out.push(`\n## Tygodnie (pon) — bieg km / rower km / basen m / siłownia sesje / obciążenie`);
   for (const [w, v] of Object.entries(tyg).sort()) {
