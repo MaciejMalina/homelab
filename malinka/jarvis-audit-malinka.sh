@@ -169,7 +169,7 @@ else
     printf '| %s | %s | %s | %s |\n' "$c" "$RP" "$IM" "$PIN"
   done
   LATEST_COUNT=$(dq ps -a --format '{{.Image}}' | grep -c ':latest\|^[^:]*$')
-  [ "${LATEST_COUNT:-0}" -gt 0 ] && chk FAIL DOCK-PIN "$LATEST_COUNT kontenerów na :latest / bez tagu — aktualizacje niekontrolowane (audyt §3 krok 5)" || chk OK DOCK-PIN "Wszystkie obrazy przypięte do wersji"
+  [ "${LATEST_COUNT:-0}" -gt 0 ] && { [ -f /etc/cron.d/jarvis-zdrowie ] && chk INFO DOCK-PIN "$LATEST_COUNT kontenerów na :latest — świadomie: sobotnie aktualizacje z rollbackiem (jarvis-zdrowie)" || chk FAIL DOCK-PIN "$LATEST_COUNT kontenerów na :latest / bez tagu — aktualizacje niekontrolowane"; } || chk OK DOCK-PIN "Wszystkie obrazy przypięte do wersji"
 
   sub "Wolumeny i ich rozmiar"
   pre "$(run docker system df -v | head -60)"
@@ -311,7 +311,7 @@ for svc in wakeword jarvis-wakeword porcupine openwakeword piper rhasspy wyoming
   S=$(run systemctl is-active "$svc" 2>/dev/null)
   [ "$S" != "inactive" ] && [ -n "$S" ] && [ "$S" != "unknown" ] && kv "systemd:$svc" "$S"
 done
-dq ps --format '{{.Names}}' | grep -qiE 'piper|tts' && chk OK VOICE-TTS "Kontener TTS/Piper obecny" || chk FAIL VOICE-TTS "Brak Pipera — pętla głosowa niedomknięta (roadmapa #8)"
+dq ps --format '{{.Names}}' | grep -qiE 'piper|tts' && chk OK VOICE-TTS "Kontener TTS/Piper obecny" || chk INFO VOICE-TTS "Bez Pipera — świadomie: mowę daje panel (jarvis_panel)"
 dq ps --format '{{.Names}}' | grep -qiE 'wakeword|wyoming|openwake' && chk OK VOICE-WW "Wakeword w kontenerze" || chk INFO VOICE-WW "Wakeword prawdopodobnie jako proces/systemd — sprawdź wyżej"
 
 # =============================================================================
@@ -350,7 +350,7 @@ fi
 # =============================================================================
 hdr "12. IoT / MQTT / ESP (pod sterowanie paskiem LED)"
 # =============================================================================
-dq ps --format '{{.Names}}' | grep -qiE 'mosquitto|mqtt|emqx' && chk OK IOT-MQTT "Broker MQTT obecny" || chk FAIL IOT-MQTT "Brak brokera MQTT — przyda się jako szyna dla ESP (LED, czujniki)"
+dq ps --format '{{.Names}}' | grep -qiE 'mosquitto|mqtt|emqx' && chk OK IOT-MQTT "Broker MQTT obecny" || chk INFO IOT-MQTT "Bez brokera MQTT — ESP sterowane przez ESPHome API z panelu"
 dq ps --format '{{.Names}}' | grep -qiE 'homeassistant|hass' && chk OK IOT-HA "Home Assistant obecny" || chk INFO IOT-HA "Brak Home Assistant"
 dq ps --format '{{.Names}}' | grep -qi esphome && chk OK IOT-ESPHOME "ESPHome obecny"
 sub "Urządzenia w sieci LAN odpowiadające jak WLED (skan portu 80, /json/info)"

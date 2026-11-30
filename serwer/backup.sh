@@ -43,6 +43,8 @@ BACKUP_ROOT=/mnt/telemetry/backups/jarvis-config
 STAGING_PI=/mnt/telemetry/backups/staging/malinka   # lustro wybranych ścieżek malinki (rsync przyrostowy)
 KEEP_DAYS="${RETENCJA_DNI:-30}"
 KEEP_MIN=7
+# (2026-11-30) lustro kopii na RAID — dysk WDC (/mnt/telemetry) ma uszkodzone sektory; puste = wyłączone
+LUSTRO_ROOT="${LUSTRO_ROOT-/mnt/data/backups/jarvis-config-lustro}"
 LOCK=/run/jarvis-no-shutdown                        # honorowany przez idle-shutdown.sh
 LOGFILE=/var/log/jarvis-backup.log
 RESTORE_SCRIPT=/opt/jarvis/scripts/jarvis-restore.sh
@@ -156,6 +158,7 @@ dump() { # dump <plik> <komenda...>
 }
 srv_db() {
   dump postgres_jarvis_db.sql.gz docker exec backend_postgres pg_dump -U jarvis -d jarvis_db
+  dump postgres_ytfactory.sql.gz docker exec backend_postgres pg_dump -U jarvis -d ytfactory
   # klucz szyfrujący n8n — bez niego credentiale z dumpa są bezużyteczne
   if tar -C /mnt/data -czf "$DEST/db/n8n_config.tar.gz" --exclude=n8n/binaryData n8n 2>>"$LOGFILE"; then
     ok "db/n8n_config.tar.gz"; else bad "db/n8n_config.tar.gz"; fi
@@ -228,6 +231,19 @@ retencja() {
   ok "retencja: usunięto $n katalogów starszych niż $KEEP_DAYS dni (zajętość: $(du -sh "$BACKUP_ROOT" | cut -f1))"
 }
 
+lustro() {   # kopia 1:1 katalogu kopii (z retencją) na drugi dysk
+  [ -n "$LUSTRO_ROOT" ] || return 0
+  if ! mountpoint -q /mnt/data; then
+    bad "lustro: /mnt/data niezamontowany"; echo "- lustro: /mnt/data niezamontowany" >> "$DEST/STATUS"; return
+  fi
+  mkdir -p "$LUSTRO_ROOT"
+  if rsync -a --delete "$BACKUP_ROOT/" "$LUSTRO_ROOT/" 2>>"$LOGFILE"; then
+    ok "lustro na RAID: $LUSTRO_ROOT ($(du -sh "$LUSTRO_ROOT" | cut -f1))"
+  else
+    bad "lustro na RAID: rsync"; echo "- lustro na RAID: rsync" >> "$DEST/STATUS"
+  fi
+}
+
 # ============================================================================
 srv_tar
 srv_meta
@@ -245,6 +261,7 @@ else
   { echo "BLEDY $(date -Is) ${CZAS}s"; printf -- '- %s\n' "${FAILS[@]}"; } > "$DEST/STATUS"
 fi
 retencja
+lustro
 
 log "===== KONIEC — błędy: ${#FAILS[@]}, czas: ${CZAS}s, rozmiar: $(du -sh "$DEST" | cut -f1) ====="
 if [ "${#FAILS[@]}" -gt 0 ]; then

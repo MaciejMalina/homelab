@@ -12,12 +12,16 @@ JARVIS mail-notifier (malinka) — powiadomienia Discord o nowych mailach z zak�
   > nagłówek List-Unsubscribe (mailing) > ważne słowa w temacie
   > reszta do podsumowania (albo powiadom, gdy "domyslnie_powiadom": true w reguly.json).
   Ważne -> powiadomienie na Discord; reszta -> raz dziennie (DIGEST_GODZINA) lista tematów.
-- 🔑 Kod 2FA i 📦 kod odbioru paczki od razu w tytule powiadomienia. Te dwa typy przychodzą
-  zawsze, także w ciszy nocnej.
+- 🔑 Kod 2FA i 📦 kod odbioru paczki od razu w tytule powiadomienia; 🚨 alarm = alert
+  bezpieczeństwa konta (reguła „zawsze” z typem "alarm"). Te trzy typy przychodzą zawsze,
+  także w ciszy nocnej, i TYLKO one oznaczają użytkownika (@ping). Reszta ważnych — po cichu.
 - Cisza nocna (CISZA, domyślnie 23:00-07:00): pozostałe ważne maile czekają i po ciszy
   przychodzą jedną wiadomością.
-- Przypomnienie, gdy ważny mail leży nieprzeczytany PRZYPOMNIJ_PO_H godzin (domyślnie 24).
-  Sprawdza flagę \\Seen przez IMAP, sam niczego nie oznacza.
+- Ważny mail nieprzeczytany od PRZYPOMNIJ_PO_H godzin (domyślnie 24) trafia jedną linijką do
+  porannego podsumowania (bez osobnej wiadomości). Sprawdza flagę \\Seen, sam niczego nie oznacza.
+- Maile od smieci_nadawcy / ze smieci_slowa od razu do Kosza Gmaila (IMAP MOVE; Gmail opróżnia
+  Kosz po 30 dniach). W podsumowaniu tylko ich liczba. To jedyna zmiana w skrzynce — poza tym
+  INBOX jest otwierany tylko do odczytu.
 - W dziennym podsumowaniu: maks. 3 nadawców, o których często powiadamiamy, a mają nagłówek
   List-Unsubscribe — kandydaci do smieci_nadawcy (ten sam nadawca najwyżej raz na 7 dni).
 - Stan (ostatni UID per konto, zaległe, przypomnienia, statystyki) w /state/stan.json — po restarcie
@@ -67,9 +71,9 @@ DIGEST_GODZINA = os.environ.get("DIGEST_GODZINA", "07:30").strip()
 CISZA = os.environ.get("CISZA", "23:00-07:00").strip()
 PRZYPOMNIJ_PO_H = float(os.environ.get("PRZYPOMNIJ_PO_H", "24") or 0)
 
-TYPY = ("zwykly", "paczka", "okazja", "2fa")
-PILNE = {"2fa", "paczka"}            # przychodzą od razu, także w ciszy nocnej
-IKONY = {"okazja": "🔥 ", "paczka": "📦 ", "2fa": "🔑 "}
+TYPY = ("zwykly", "paczka", "okazja", "2fa", "alarm")
+PILNE = {"2fa", "paczka", "alarm"}   # przychodzą od razu, także w ciszy nocnej, i tylko one pingują
+IKONY = {"okazja": "🔥 ", "paczka": "📦 ", "2fa": "🔑 ", "alarm": "🚨 "}
 
 # Kod jednorazowy: fraza o kodzie + liczba 4–8 cyfr w pobliżu (nie część daty, kwoty ani numeru)
 WZOR_2FA = re.compile(
@@ -432,7 +436,7 @@ def sprawdz_konto(user, haslo, filtr, stan, reguly):
         if len(uidy) > MAKS_NAGLOWKOW:
             log(f"{user}: {len(uidy)} nowych — klasyfikuję tylko {MAKS_NAGLOWKOW} najnowszych")
             uidy = uidy[-MAKS_NAGLOWKOW:]
-        wazne, pominiete = [], []
+        wazne, pominiete, smieci = [], [], []
         for uid in uidy:
             typ, d = im.uid("FETCH", str(uid), "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT LIST-UNSUBSCRIBE)])")
             surowe = next((x[1] for x in d if isinstance(x, tuple)), None)
@@ -456,7 +460,10 @@ def sprawdz_konto(user, haslo, filtr, stan, reguly):
             powiadom, powod, typ_maila = klasyfikuj(adres, temat, kategoria.get(uid), mailing, reguly, tresc)
             log(f"{konto}: {'POWIADOM' if powiadom else 'pomijam '} [{powod}] {adres} — {temat[:80]}")
             if not powiadom:
-                pominiete.append({"konto": konto, "temat": temat[:150]})
+                if powod.startswith("śmieciow"):
+                    smieci.append((uid, {"konto": konto, "temat": temat[:150]}))
+                else:
+                    pominiete.append({"konto": konto, "temat": temat[:150]})
                 continue
             tekst = tresc() if (len(wazne) < MAKS_POBRAN or "t" in cache) else ""
             kod = None
@@ -471,7 +478,44 @@ def sprawdz_konto(user, haslo, filtr, stan, reguly):
             wazne.append({"konto": user, "uid": uid, "uv": uidvalidity, "od": nadawca(h), "temat": temat,
                           "zajawka": zajawka(tekst), "typ": typ_maila, "kod": kod})
         s["ostatni_uid"] = maks_uid
+        if smieci:
+            if do_kosza(im, [u for u, _ in smieci], konto):
+                pominiete.extend(dict(p, kosz=True) for _, p in smieci)
+            else:                                   # nie udało się przenieść — zostają w podsumowaniu
+                pominiete.extend(p for _, p in smieci)
         return wazne, pominiete, przypomnij
+
+
+def folder_kosza(im):
+    """Nazwa folderu z atrybutem \\Trash (w polskim Gmailu „[Gmail]/Kosz”), już w cudzysłowie."""
+    typ, d = im.list()
+    if typ == "OK":
+        for linia in d or []:
+            if isinstance(linia, bytes) and b"\\Trash" in linia:
+                nazwa = linia.decode(errors="replace").rsplit(' "/" ', 1)[-1].strip()
+                return nazwa if nazwa.startswith('"') else f'"{nazwa}"'
+    return None
+
+
+def do_kosza(im, uidy, konto):
+    """Przenosi maile do Kosza (IMAP MOVE). True, gdy się udało. Błąd nie przerywa obiegu."""
+    try:
+        kosz = folder_kosza(im)
+        if not kosz:
+            log(f"{konto}: nie znalazłem folderu Kosza — śmieci zostają w Odebranych")
+            return False
+        typ, _ = im.select("INBOX")                       # tu jedyny zapis: przeniesienie śmieci
+        if typ != "OK":
+            return False
+        typ, d = im.uid("MOVE", ",".join(str(u) for u in uidy), kosz)
+        if typ != "OK":
+            log(f"{konto}: MOVE do Kosza nieudany: {d}")
+            return False
+        log(f"{konto}: {len(uidy)} śmieci → Kosz")
+        return True
+    except Exception as e:
+        log(f"{konto}: błąd przenoszenia do Kosza: {e}")
+        return False
 
 
 # ---------------------------------------------------------------- wysyłka
@@ -485,6 +529,10 @@ def embed_pilny(m):
         tytul = f"🔑 {m['kod']} — {m['temat']}" if m.get("kod") else f"🔑 {m['temat']}"
         opis = f"**Od:** {m['od']}\n{m['zajawka']}"
         kolor = 15844367
+    elif m["typ"] == "alarm":
+        tytul = f"🚨 {m['temat']}"
+        opis = f"**Od:** {m['od']}\n{m['zajawka']}\nJeśli to nie Ty — zmień hasło i sprawdź urządzenia."
+        kolor = 15158332
     else:
         tytul = f"📦 Paczka do odbioru — kod {m['kod']}" if m.get("kod") else f"📦 {m['temat']}"
         opis = f"**Od:** {m['od']}\n**Temat:** {m['temat']}\n{m['zajawka']}"
@@ -542,7 +590,7 @@ def wyslij_wazne(user, wazne, stan):
     pilne = [m for m in wazne if m["typ"] in PILNE]
     reszta = [m for m in wazne if m["typ"] not in PILNE]
     for i in range(0, len(pilne), 5):
-        discord([embed_pilny(m) for m in pilne[i:i + 5]])
+        discord([embed_pilny(m) for m in pilne[i:i + 5]], ping=True)
     if not reszta:
         return
     if w_ciszy():
@@ -551,7 +599,7 @@ def wyslij_wazne(user, wazne, stan):
         del z[:-MAKS_ZALEGLYCH]
         log(f"{user}: cisza nocna — {len(reszta)} ważnych czeka do rana")
         return
-    if discord(embedy(user, reszta, len(reszta))):
+    if discord(embedy(user, reszta, len(reszta)), ping=False):
         dodaj_przypomnienia(stan, reszta)
 
 
@@ -571,26 +619,21 @@ def wyslij_zalegle(stan):
         opis += f"…i {len(z) - n} więcej"
     emb = [{"title": f"🌅 Ważne maile z nocy ({len(z)})", "description": opis, "color": 3447003,
             "footer": {"text": "JARVIS • mail-notifier"}, "timestamp": _teraz_iso()}]
-    if discord(emb):
+    if discord(emb, ping=False):
         log(f"Po ciszy nocnej: wysłano {len(z)} ważnych")
         dodaj_przypomnienia(stan, z)
         stan["zalegle"] = []
         zapisz_stan(stan)
 
 
-def wyslij_przypomnienia(przyp):
+def odloz_przypomnienia(stan, przyp):
+    """Nieprzeczytane ważne nie idą osobną wiadomością — czekają na poranne podsumowanie."""
     if not przyp:
         return
-    opis = ""
-    for p in przyp:
-        linia = f"• **{p['od']}** — {p['temat']} _({p['konto'].split('@')[0]})_\n"
-        if len(opis) + len(linia) > 3800:
-            break
-        opis += linia
-    h = f"{PRZYPOMNIJ_PO_H:g}"
-    discord([{"title": f"⏰ Nieprzeczytane od {h} h ({len(przyp)})", "description": opis, "color": 15105570,
-              "footer": {"text": "JARVIS • mail-notifier"}, "timestamp": _teraz_iso()}])
-    log(f"Przypomnienie: {len(przyp)} nieprzeczytanych ważnych")
+    p = stan.setdefault("przypomnienia_brief", [])
+    p.extend({"konto": x["konto"], "od": x["od"], "temat": x["temat"]} for x in przyp)
+    del p[:-MAKS_PRZYPOMNIEN]
+    log(f"Przypomnienie: {len(przyp)} nieprzeczytanych ważnych → do porannego podsumowania")
 
 
 def podsumowanie_dnia(stan, reguly):
@@ -599,9 +642,12 @@ def podsumowanie_dnia(stan, reguly):
     dzis = teraz.strftime("%F")
     if teraz.strftime("%H:%M") < DIGEST_GODZINA or stan.get("podsumowanie_dzien") == dzis:
         return
-    lista = sorted(stan.get("pominiete", []), key=lambda p: p["konto"])
+    wszystkie = stan.get("pominiete", [])
+    lista = sorted((p for p in wszystkie if not p.get("kosz")), key=lambda p: p["konto"])
+    w_koszu = sum(1 for p in wszystkie if p.get("kosz"))
+    przyp = stan.get("przypomnienia_brief", [])
     podp = podpowiedzi(stan, reguly)
-    if lista or podp:
+    if lista or podp or przyp or w_koszu:
         opis, n, konto = "", 0, None
         for p in lista:
             linia = (f"**{p['konto']}**\n" if p["konto"] != konto else "") + f"• {p['temat']}\n"
@@ -614,11 +660,27 @@ def podsumowanie_dnia(stan, reguly):
             opis += f"…i {len(lista) - n} więcej"
         emb = {"title": f"📭 Pominięte maile ({len(lista)})", "description": opis or "Brak pominiętych.",
                "color": 9807270, "footer": {"text": "JARVIS • mail-notifier"}, "timestamp": _teraz_iso()}
+        pola = []
+        if przyp:
+            linie = [f"• **{p['od']}** — {p['temat']} _({p['konto'].split('@')[0]})_"[:200] for p in przyp]
+            wartosc = ""
+            for l in linie:
+                if len(wartosc) + len(l) > 950:
+                    wartosc += f"…i {len(linie) - len(wartosc.splitlines())} więcej"
+                    break
+                wartosc += l + "\n"
+            pola.append({"name": f"⏰ Ważne, nieprzeczytane od {PRZYPOMNIJ_PO_H:g} h ({len(przyp)})",
+                         "value": wartosc[:1024]})
+        if w_koszu:
+            pola.append({"name": f"🗑️ Śmieci przeniesione do Kosza: {w_koszu}",
+                         "value": "Gmail usunie je z Kosza po 30 dniach."})
         if podp:
             linie = [f"• {s.get('nazwa') or adr} `{adr}` — {s['n']}× powiadomienie, {s['mailing']}× mailing"
                      for adr, s in podp]
             wartosc = "\n".join(linie) + "\nJeśli to śmieci, dopisz adres do `smieci_nadawcy` w reguly.json."
-            emb["fields"] = [{"name": "💡 Wyglądają na mailing — może do śmieci?", "value": wartosc[:1024]}]
+            pola.append({"name": "💡 Wyglądają na mailing — może do śmieci?", "value": wartosc[:1024]})
+        if pola:
+            emb["fields"] = pola
         if not WEBHOOK or not http_post_json(WEBHOOK, {"embeds": [emb]}):
             return                      # spróbuje w następnym obiegu
         log(f"Podsumowanie: wysłano {len(lista)} tematów, {len(podp)} podpowiedzi")
@@ -629,6 +691,7 @@ def podsumowanie_dnia(stan, reguly):
         for a in [a for a, d in pp.items() if d < granica]:
             del pp[a]
     stan["pominiete"] = []
+    stan["przypomnienia_brief"] = []
     stan["podsumowanie_dzien"] = dzis
     zapisz_stan(stan)
 
@@ -665,14 +728,14 @@ def main():
                     p.extend(pominiete)
                     del p[:-MAKS_POMINIETYCH]
                 if bledy[user] >= ALERT_PO:
-                    discord([{"title": f"✅ mail-notifier: {user} znów działa", "color": 3066993}])
+                    discord([{"title": f"✅ mail-notifier: {user} znów działa", "color": 3066993}], ping=False)
                 bledy[user] = 0
                 if wazne or pominiete:
                     log(f"{user}: {len(wazne)} ważnych, {len(pominiete)} do podsumowania")
                 if wazne:
                     zapisz_paczki(stan, wazne)
                     wyslij_wazne(user, wazne, stan)
-                wyslij_przypomnienia(przypomnij)
+                odloz_przypomnienia(stan, przypomnij)
                 zapisz_stan(stan)
             except Exception as e:
                 ok_wszystkie = False
@@ -682,7 +745,8 @@ def main():
                 if bledy[user] == ALERT_PO:
                     discord([{"title": f"⚠️ mail-notifier: {user} nie działa",
                               "description": f"{ALERT_PO} prób z rzędu nieudanych.\n`{str(e)[:300]}`\n"
-                                             "Sprawdź hasło aplikacji / dostęp IMAP.", "color": 15158332}])
+                                             "Sprawdź hasło aplikacji / dostęp IMAP.", "color": 15158332}],
+                            ping=False)
         zle = [f"{u.split('@')[0]}: {ostatni_blad[u]}" for u in bledy if bledy[u] >= KUMA_PO]
         kuma("down" if zle else "up", "; ".join(zle) if zle else ("ok" if ok_wszystkie else "chwilowy błąd IMAP"))
         podsumowanie_dnia(stan, reguly)

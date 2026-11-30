@@ -80,8 +80,14 @@ if have nvidia-smi; then
   pre "$(run nvidia-smi)"
   case "$GPUNAME" in
     *1070*) chk OK GPU-UPGRADE "GTX 1070 Ti zamontowana ($GPUMEM) — plan §6 audytu zrealizowany sprzętowo" ;;
-    *960*)  chk FAIL GPU-UPGRADE "Nadal GTX 960 4 GB — upgrade z §6 audytu jeszcze nie wykonany" ;;
+    *960*)  chk INFO GPU-UPGRADE "GTX 960 4 GB (wymiana na 1070 Ti: PÓŹNIEJ, do decyzji)" ;;
     *)      chk INFO GPU-UPGRADE "Wykryto: $GPUNAME / $GPUMEM" ;;
+    esac
+    # (2026-11-30) Ollama >= 0.40 dla compute 5.x wymaga sterownika >= 570 (cuda_compat.go)
+    case "${DRV%%.*}" in
+      ""|*[!0-9]*) chk UNK GPU-DRV "Nie odczytałem wersji sterownika" ;;
+      *) [ "${DRV%%.*}" -ge 570 ] && chk OK GPU-DRV "Sterownik $DRV (>= 570, Ollama może liczyć na GPU)" \
+           || chk FAIL GPU-DRV "Sterownik $DRV < 570 — Ollama 0.40 nie użyje GTX 960 (skrypty aktualizacja-debian13/4 i 5)" ;;
   esac
   sub "Procesy trzymające VRAM"
   pre "$(run nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv)"
@@ -127,7 +133,13 @@ for d in /dev/sd? /dev/nvme?n1; do
     PH=$(run smartctl -A "$d" | grep -Ei 'Power_On_Hours|Reallocated_Sector|Current_Pending|Media_Wearout|Percentage Used|Wear_Leveling')
     printf '**%s** — %s\n' "$d" "${ST:-brak}"
     [ -n "$PH" ] && pre "$PH"
-    echo "$ST" | grep -qi 'PASSED\|OK' || chk FAIL SMART-"$(basename "$d")" "SMART dla $d nie zwrócił PASSED — sprawdź dysk"
+    if [ -z "$ST" ]; then chk INFO SMART-"$(basename "$d")" "$d bez SMART (np. czytnik kart / pendrive)"
+    else
+      echo "$ST" | grep -qi 'PASSED\|OK' || chk FAIL SMART-"$(basename "$d")" "SMART dla $d nie zwrócił PASSED — sprawdź dysk"
+    fi
+    # (2026-11-30) uszkodzone sektory przy PASSED też są sygnałem (WDC: 0 -> 1 -> 2 w listopadzie)
+    BAD=$(printf '%s\n' "$PH" | awk '/Current_Pending_Sector|Reallocated_Sector_Ct|Offline_Uncorrectable/{s+=$NF} END{print s+0}')
+    [ "${BAD:-0}" -gt 0 ] && chk FAIL SMART-SEKTORY-"$(basename "$d")" "$d ($(run smartctl -i "$d" | awk -F: '/Device Model/{gsub(/^ +/,"",$2);print $2}')): $BAD uszkodzonych/oczekujących sektorów — planuj wymianę"
   fi
 done
 have smartctl || chk FAIL SMART-BIN "Brak smartmontools — nie masz telemetrii zdrowia dysków (apt install smartmontools)"
@@ -184,7 +196,7 @@ else
     printf '| %s | %s | %s | %s |\n' "$c" "$RP" "$IM" "$PIN"
   done
   LATEST_COUNT=$(dq ps -a --format '{{.Image}}' | grep -c ':latest' || true)
-  [ "${LATEST_COUNT:-0}" -gt 0 ] && chk FAIL DOCK-PIN "$LATEST_COUNT obrazów na :latest — brak kontroli nad aktualizacjami"
+  [ "${LATEST_COUNT:-0}" -gt 0 ] && { [ -f /etc/cron.d/jarvis-zdrowie ] && chk INFO DOCK-PIN "$LATEST_COUNT obrazów na :latest — świadomie: sobotnie aktualizacje z rollbackiem (jarvis-zdrowie)" || chk FAIL DOCK-PIN "$LATEST_COUNT obrazów na :latest — brak kontroli nad aktualizacjami"; }
 
   sub "Wolumeny i rozmiary"
   pre "$(run docker system df -v | head -80)"
@@ -207,19 +219,23 @@ if [ -n "$OLL" ]; then
   kv "OLLAMA_KEEP_ALIVE" "${KA:-domyślne (5m)}"
   kv "OLLAMA_MAX_LOADED_MODELS" "${ML:-domyślne}"
   case "$KA" in
-    -1|-1s) chk OK OLL-KA "KEEP_ALIVE=-1 — modele nie wypadają, zero zimnych startów (plan wariantu A)" ;;
+    -1|-1s) chk OK OLL-KA "KEEP_ALIVE=-1 — model stale w VRAM" ;;
     "")     chk FAIL OLL-KA "KEEP_ALIVE nieustawione — zimne starty przy głosie" ;;
-    *)      chk FAIL OLL-KA "KEEP_ALIVE=$KA — po upgradzie GPU ustaw -1 (audyt §6)" ;;
+    *)      chk OK OLL-KA "KEEP_ALIVE=$KA — świadomie: model zwalnia VRAM po chwili (Whisper/YTFactory na CPU)" ;;
   esac
   sub "Zainstalowane modele"
   pre "$(run docker exec "$OLL" ollama list)"
   sub "Modele obecnie w VRAM"
   pre "$(run docker exec "$OLL" ollama ps)"
   MODELS=$(run docker exec "$OLL" ollama list)
-  printf '%s' "$MODELS" | grep -qi 'qwen3:8b'  && chk OK  MODEL-QWEN8 "qwen3:8b obecny (wariant A)" || chk FAIL MODEL-QWEN8 "Brak qwen3:8b — docelowy model wariantu A niepobrany"
+  # (2026-11-30) zamiast planu „wariant A / qwen3:8b”: czy Ollama faktycznie widzi GPU
+  OLLGPU=$(run docker logs "$OLL" 2>&1 | grep 'inference compute' | tail -1)
+  printf '%s' "$OLLGPU" | grep -q 'library=CUDA' && chk OK OLL-GPU "Ollama liczy na GPU (CUDA)" \
+    || chk FAIL OLL-GPU "Ollama nie widzi GPU: ${OLLGPU:-brak wpisu inference compute w logach}"
   printf '%s' "$MODELS" | grep -qi 'bielik'    && chk INFO MODEL-BIELIK "Bielik obecny"
   printf '%s' "$MODELS" | grep -qi 'minilm'    && chk OK  MODEL-EMB "all-minilm obecny (kolekcja Qdrant 384-dim musi zostać!)" || chk FAIL MODEL-EMB "Brak all-minilm — embeddingi RAG nie ruszą"
-  printf '%s' "$MODELS" | grep -qi 'qwen3:4b'  && chk INFO MODEL-QWEN4 "qwen3:4b nadal obecny — po przejściu na 8b można skasować (uproszczenie z §6)"
+  printf '%s' "$MODELS" | awk 'NR>1 && $3+0>4 && $4=="GB"{print $1}' | grep -q . \
+    && chk INFO MODEL-DUZE "Modele > 4 GB (nie zmieszczą się w VRAM GTX 960): $(printf '%s' "$MODELS" | awk 'NR>1 && $3+0>4 && $4=="GB"{printf "%s ", $1}')"
   printf '%s' "$MODELS" | grep -qiE 'vl|vision' && chk INFO MODEL-VL "Model multimodalny obecny"
 else
   chk FAIL OLL-RUN "Kontener Ollamy nie działa"
@@ -240,7 +256,7 @@ if [ -n "$WSP" ]; then
   if printf '%s' "$GPUREQ" | grep -q 'nvidia\|gpu'; then
     chk OK STT-GPU "Whisper ma przydzielone GPU (§6 zrealizowane)"
   else
-    chk FAIL STT-GPU "Whisper leci na CPU — po upgradzie na 1070 Ti przenieś na GPU (faster-whisper small/medium int8_float16)"
+    chk INFO STT-GPU "Whisper na CPU — świadomie (decyzja 2026-11-24: GPU dla Ollamy)"
   fi
   printf '%s' "$WENV" | grep -qi 'faster_whisper' && chk OK STT-ENGINE "ASR_ENGINE=faster_whisper" || chk FAIL STT-ENGINE "ASR_ENGINE nie ustawione na faster_whisper"
   kv "Healthcheck /docs" "$(run curl -fsS -m 5 -o /dev/null -w '%{http_code}' http://localhost:9000/docs)"
@@ -299,7 +315,8 @@ if [ -n "$QD" ]; then
     kv "Wymiar wektora" "${DIM:-?}"
     kv "Liczba punktów" "${CNT:-?}"
     [ "${DIM:-0}" = "384" ] && chk OK QDR-DIM "Kolekcja $col ma 384-dim (zgodne z all-minilm — NIE zmieniaj modelu embeddingów)" || chk INFO QDR-DIM "Kolekcja $col ma wymiar ${DIM:-?}"
-    [ "${CNT:-0}" -eq 0 ] 2>/dev/null && chk FAIL QDR-EMPTY "Kolekcja $col jest PUSTA — pamięć nie zapisuje faktów"
+    case "$col" in ytf_*) [ "${CNT:-0}" -eq 0 ] 2>/dev/null && chk INFO QDR-EMPTY "Kolekcja $col pusta (YTFactory dopiero startuje)" ;;
+      *) [ "${CNT:-0}" -eq 0 ] 2>/dev/null && chk FAIL QDR-EMPTY "Kolekcja $col jest PUSTA — pamięć nie zapisuje faktów" ;; esac
   done
 else
   chk FAIL QDR-RUN "Qdrant nie odpowiada na :6333 (ani na hoście, ani na IP kontenera)"
@@ -313,12 +330,16 @@ have rclone && kv "rclone" "$(run rclone version | head -1)"
 
 sub "Skrypty backupowe"
 BSLIST=/tmp/.jarvis-audit-bscripts
-find /opt /root /usr/local/bin /home /etc -maxdepth 4 -type f -name '*backup*' 2>/dev/null | head -20 > "$BSLIST"
+# (2026-11-30) tylko skrypty faktycznie wywoływane (cron, systemd, forced command, inny skrypt); kopie .bak/.stary pomijane
+uzywany() { local b; b=$(basename "$1"); grep -rqsF "$b" /etc/cron.d /etc/crontab /var/spool/cron/crontabs /etc/systemd/system /home/*/.ssh/authorized_keys /usr/local/bin /opt/jarvis/scripts --exclude="$b" --exclude='*.bak*' --exclude='*.stary' --exclude='*.przed-*' --exclude='*.md' 2>/dev/null; }
+find /opt /root /usr/local/bin /home /etc -maxdepth 4 -type f -name '*backup*' ! -name '*.bak*' ! -name '*.stary' ! -name '*.przed-*' 2>/dev/null | head -20 > "$BSLIST"
 pre "$(cat "$BSLIST")"
 
 while IFS= read -r f; do
   case "$f" in *.sh)
-    sub "Analiza: $f"
+      sub "Analiza: $f"
+      if ! uzywany "$f"; then chk INFO BKP-NIEUZYWANY "$f nie jest nigdzie wywoływany (cron/systemd/klucz) — pomijam analizę"; continue; fi
+      if grep -q "backup.sh" "$f" 2>/dev/null && ! grep -q "pg_dump" "$f"; then chk INFO BKP-WRAPPER "$f tylko wyzwala backup.sh — retencję i sprzątanie robi backup.sh"; continue; fi
     kv "Ostatnia modyfikacja" "$(run stat -c '%y' "$f")"
     grep -q 'restic\|rclone\|b2:\|s3:\|sftp:' "$f" 2>/dev/null \
       && chk OK  "P1-OFFSITE" "$f zawiera push offsite (restic/rclone/sftp)" \
@@ -393,7 +414,7 @@ while IFS= read -r f; do
     pre "$(run cat "$f")"
     grep -q 'jarvis-no-autoshutdown' "$f" 2>/dev/null \
       && chk OK P2-LOCKHONOR "$f respektuje lockfile" \
-      || chk FAIL P2-LOCKHONOR "$f NIE sprawdza /etc/jarvis-no-autoshutdown — kontrakt z roadmapy #3 niepełny"
+      || { case "$f" in *power-agent*) chk INFO P2-LOCKHONOR "$f wykonuje tylko jawne polecenia (wyłącz/restart z bota) — blokada go nie dotyczy";; *) chk FAIL P2-LOCKHONOR "$f NIE sprawdza /etc/jarvis-no-autoshutdown";; esac; }
     grep -qi 'nvidia-smi\|utilization' "$f" 2>/dev/null \
       && chk OK POW-GPUCHK "$f patrzy na obciążenie GPU" \
       || chk INFO POW-GPUCHK "$f nie sprawdza GPU util"

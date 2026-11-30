@@ -12,6 +12,7 @@ Zasady (decyzje 2026-11-20):
   - aktualizowane są kontenery z obrazów z rejestru; obrazy budowane lokalnie (build: / *:local) — pomijane
   - WYJATKI (Nextcloud + bazy, AdGuard + NPM, Vaultwarden, Paperless + paperless-gpt) — bez aktualizacji, w raporcie
     tylko „jest nowa wersja” (porównanie skrótu w rejestrze, bez pobierania)
+  - obraz jarvis-rollback/<kontener>:prev jest usuwany ROLLBACK_DNI (14) dni po otagowaniu (2026-11-30)
   - przed aktualizacją stary obraz dostaje tag jarvis-rollback/<kontener>:prev; jeśli kontener w CZEKAJ_S nie jest
     zdrowy (healthy albo działa stabilnie STABILNY_S bez restartów) — wraca na stary obraz
   - kontenery w sieci innego (network_mode: container:, np. qbittorrent przez gluetun) są odtwarzane, gdy ich
@@ -38,6 +39,8 @@ LOG = "/var/log/jarvis-zdrowie.log"
 BACKUP_LOGI = ["/var/log/jarvis-backup.log", "/home/macmal/backup.log"]
 DYSKI = ["/", "/mnt/data"]
 SPRAWDZ = "--sprawdz" in sys.argv
+ROLLBACK_DNI = 14                                   # ile dni trzymać obraz jarvis-rollback/<kontener>:prev
+ROLLBACK_PLIK = "/var/lib/jarvis/rollback-daty.json"
 
 
 def log(m):
@@ -165,6 +168,37 @@ def odtworz_zalezne():
 
 
 # ------------------------------------------------------------------ aktualizacje
+def sprzataj_rollbacki(nowe):
+    """Obrazy jarvis-rollback/<kontener>:prev trzymamy ROLLBACK_DNI od otagowania (data w ROLLBACK_PLIK).
+    Docker nie zapisuje daty tagu, więc tag bez wpisu dostaje dzisiejszą datę (zegar startuje od pierwszego obiegu)."""
+    try:
+        with open(ROLLBACK_PLIK, encoding="utf-8") as f:
+            daty = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        daty = {}
+    dzis = time.strftime("%Y-%m-%d")
+    for n in nowe:
+        daty[n] = dzis
+    rc, out, _ = sh("docker", "images", "--format", "{{.Repository}}", "jarvis-rollback/*", timeout=60)
+    obecne = {r.split("/", 1)[1] for r in out.split() if r.startswith("jarvis-rollback/")} if rc == 0 else set()
+    granica = time.strftime("%Y-%m-%d", time.localtime(time.time() - ROLLBACK_DNI * 86400))
+    usuniete = []
+    for n in sorted(obecne):
+        daty.setdefault(n, dzis)
+        if daty[n] < granica:
+            rc, _, err = sh("docker", "rmi", f"jarvis-rollback/{n}:prev", timeout=120)
+            if rc == 0:
+                usuniete.append(n)
+                log(f"{n}: obraz rollbacku starszy niż {ROLLBACK_DNI} dni — usunięty")
+            else:
+                log(f"{n}: nie usunąłem obrazu rollbacku: {err[-120:]}")
+    daty = {n: d for n, d in daty.items() if n in obecne and n not in usuniete}
+    os.makedirs(os.path.dirname(ROLLBACK_PLIK), exist_ok=True)
+    with open(ROLLBACK_PLIK, "w", encoding="utf-8") as f:
+        json.dump(daty, f, indent=1)
+    return usuniete
+
+
 def aktualizacje():
     wynik = {"zaktualizowane": [], "wycofane": [], "nowe_wyjatki": [], "nowe": [], "lokalne": [], "bledy": [], "limit_hub": []}
     do_akt = {}   # projekt -> [(kontener, usluga, ref, stary_id)]
@@ -230,6 +264,7 @@ def aktualizacje():
             wynik["wycofane"].append({"nazwa": n, "ref": ref, "na": na, "powod": opis, "przywrocony": ok2,
                                       "stan": opis2 if ok2 else f"{opis2} {err2[-120:] if rc2 else ''}".strip()})
     if not SPRAWDZ:
+        wynik["usuniete_rollbacki"] = sprzataj_rollbacki([n for lista in do_akt.values() for n, _, _, _ in lista])
         rc, out, _ = sh("docker", "image", "prune", "-f", timeout=600)
         wynik["odzyskane"] = next((l.split(":", 1)[1].strip() for l in out.splitlines() if "reclaimed" in l.lower()), None)
     return wynik
