@@ -339,7 +339,7 @@ while IFS= read -r f; do
   case "$f" in *.sh)
       sub "Analiza: $f"
       if ! uzywany "$f"; then chk INFO BKP-NIEUZYWANY "$f nie jest nigdzie wywoływany (cron/systemd/klucz) — pomijam analizę"; continue; fi
-      if grep -q "backup.sh" "$f" 2>/dev/null && ! grep -q "pg_dump" "$f"; then chk INFO BKP-WRAPPER "$f tylko wyzwala backup.sh — retencję i sprzątanie robi backup.sh"; continue; fi
+      if grep -v '^[[:space:]]*#' "$f" 2>/dev/null | grep -q 'backup\.sh' && ! grep -v '^[[:space:]]*#' "$f" | grep -qE 'pg_dump|tar .*-c'; then chk INFO BKP-WRAPPER "$f tylko wyzwala backup.sh — retencję i sprzątanie robi backup.sh"; continue; fi
     kv "Ostatnia modyfikacja" "$(run stat -c '%y' "$f")"
     grep -q 'restic\|rclone\|b2:\|s3:\|sftp:' "$f" 2>/dev/null \
       && chk OK  "P1-OFFSITE" "$f zawiera push offsite (restic/rclone/sftp)" \
