@@ -16,6 +16,16 @@ services:
       - /run/udev:/run/udev:ro
     environment:
       - GLANCES_OPT=-w
+      # GPU na panelu (zakładka Serwery): wtyczka gpu Glancesa czyta NVML — kontener musi widzieć kartę
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility]
     networks:
       - jarvis_mesh
 
