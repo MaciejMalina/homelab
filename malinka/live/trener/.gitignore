@@ -1,7 +1,7 @@
 node_modules/
 .next/
 .env
-data/
+/data/
 *.sqlite
 *.sqlite-journal
 next-env.d.ts
