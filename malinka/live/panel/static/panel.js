@@ -699,12 +699,14 @@ RENDER.serwery = (d) => {
   let srw = `<div class="wiersz"><span class="kropka ${ks}"></span><span class="v zawijaj">${esc(ts)}</span></div>`;
   const [g, eg] = d.glances ? zrodlo(d.glances, "Glances") : [null, ""];
   if (g) {
-    srw += `<div class="kafle" style="grid-template-columns:repeat(4,1fr);margin:6px 0">
-      ${kafel("CPU", g.cpu != null ? Math.round(g.cpu) : "–", "%", kolProc(g.cpu))}
+    srw += `<div class="kafle" style="grid-template-columns:repeat(4,minmax(0,1fr));margin:6px 0">
+      ${kafel("CPU", g.cpu != null ? Math.round(g.cpu) : "–", "%", kolProc(g.cpu), g.load != null ? `load ${g.load.toFixed(1)}` : "")}
       ${kafel("Temp", g.cpu_temp != null ? Math.round(g.cpu_temp) + "°" : "–", "", kolTemp(g.cpu_temp))}
       ${kafel("RAM", g.ram != null ? Math.round(g.ram) : "–", "%", kolProc(g.ram))}
-      ${kafel("Load", g.load != null ? g.load.toFixed(1) : "–", "", KOL.morski, g.rdzenie ? `${g.rdzenie} rdz.` : "")}</div>`;
-    srw += (g.gpu || []).map((x) => `<div class="wiersz"><span class="k">GPU</span><span class="v">${esc(x.nazwa)}</span><span class="mala">${x.proc != null ? Math.round(x.proc) + "%" : ""} ${x.temp != null ? Math.round(x.temp) + "°C" : ""} ${x.mem != null ? "VRAM " + Math.round(x.mem) + "%" : ""}</span></div>`).join("");
+      ${(() => { const x = (g.gpu || [])[0];   // pusta lista = Glances nie widzi karty (brak dostępu do NVIDII w kontenerze)
+        return x ? kafel("GPU", x.proc != null ? Math.round(x.proc) : "–", "%", kolProc(x.proc), x.temp != null ? Math.round(x.temp) + "°C" : "")
+                 : kafel("GPU", "–", "", KOL.brak, "brak danych"); })()}</div>`;
+    srw += (g.gpu || []).slice(0, 1).map((x) => `<div class="mala przyg" style="margin:-2px 0 4px">${esc(x.nazwa || "GPU")}${x.mem != null ? ` · VRAM ${Math.round(x.mem)}%` : ""}${g.rdzenie ? ` · CPU ${g.rdzenie} rdz.` : ""}</div>`).join("");
     srw += (g.dyski || []).map((x) => `<div style="margin:3px 0"><div class="mala" style="display:flex;justify-content:space-between"><span>${esc(x.mnt)}</span><span class="przyg">${bajty(x.uzyte)} / ${bajty(x.razem)}</span></div>${pasek(x.proc, kolProc(x.proc))}</div>`).join("");
     srw += `<div class="dzien-naglowek">Zasoby kontenerów (${(g.kontenery || []).length})</div>` + (g.kontenery || []).map((c) => {
       const okc = /running|healthy/i.test(c.status || "");
@@ -731,7 +733,7 @@ RENDER.serwery = (d) => {
     <div class="wiersz"><span class="k">Sygnał</span><span class="v">${esc(hb)}</span></div>`;
   const [k, ek] = zrodlo(d.kuma, "Uptime Kuma");
   const kumaHtml = k ? k.monitory.map((x) => `<div class="wiersz"><span class="kropka ${x.stan === "up" ? "ok" : x.stan === "down" ? "zle" : "uwaga"}"></span><span class="v">${esc(x.nazwa)}</span>${/backup/i.test(x.nazwa) ? '<span class="etykieta">backup</span>' : ""}</div>`).join("") : ek;
-  return `<div class="siatka" style="grid-template-columns:1.25fr .9fr 1fr">
+  return `<div class="siatka" style="grid-template-columns:minmax(0,1.25fr) minmax(0,.9fr) minmax(0,1fr)">
     <div class="karta"><h2>Serwer<span class="prawo">${g && g.uptime ? "up " + esc(g.uptime) : ""}</span></h2><div class="przewijane" data-scroll="srw">${srw}</div>${przyciskiSerwera}</div>
     <div class="karta"><h2>Malinka</h2><div class="przewijane" data-scroll="mal">${malinkaHtml}</div></div>
     <div class="karta"><h2>Uptime Kuma<span class="prawo">${k ? `${k.up}/${k.total} OK` : ""}</span></h2><div class="przewijane" data-scroll="kuma">${kumaHtml}</div></div></div>`;
@@ -902,13 +904,13 @@ RENDER.dzien = (d) => {
   const paczki = po && (po.paczki || []).length ? `<div class="dzien-naglowek">📦 Paczki do odbioru</div>` + po.paczki.map((p) =>
     `<div class="wiersz"><span class="v zawijaj"><b>${esc(p.od)}</b>${p.kod ? ` · kod <b style="font-size:16px;letter-spacing:.06em">${esc(p.kod)}</b>` : ""}` +
     `<br><span class="mala przyg">${esc(temuOd(p.ts))}</span></span>` +
-    `<button class="maly" data-akcja="paczka-odebrana" data-id="${esc(p.id)}">Odebrana ✓</button></div>`).join("") +
+    `<button class="maly" style="flex:none" data-akcja="paczka-odebrana" data-id="${esc(p.id)}">Odebrana ✓</button></div>`).join("") +
     `<div class="dzien-naglowek">Ważne maile</div>` : "";
   const poczta = po ? paczki + (po.wazne.length ? po.wazne.map((m) => `<div class="wiersz" style="display:block"><div class="v"><b>${esc(m.od)}</b></div><div class="v mala">${esc(m.temat)}</div>
       <div class="mala przyg">${esc(m.konto)} · ${esc(temuOd(m.ts))}</div></div>`).join("") : pustoHtml("Brak ważnych nieprzeczytanych 🎉")) +
     (po.zalegle.length ? `<div class="dzien-naglowek">Z nocy</div>` + po.zalegle.map((m) => `<div class="wiersz"><span class="v"><b>${esc(m.od)}</b> — ${esc(m.temat)}</span></div>`).join("") : "") +
     `<div class="mala przyg" style="margin-top:6px">Pominięte (promocje itp.): ${po.pominiete} — w porannym briefie</div>` : epo;
-  return `<div class="siatka" style="grid-template-columns:1.2fr 1fr 1fr">
+  return `<div class="siatka" style="grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr) minmax(0,1.2fr)">
     <div class="karta"><h2>Kalendarz<span class="prawo">${esc(kalInfo)}</span></h2><div class="przewijane" data-scroll="kal">${kalHtml}</div></div>
     <div class="karta"><h2>Faktury do zapłaty<span class="prawo">${pp && !pp.aktualne ? `stan z ${godzMin(pp.ts)}` : ""}</span></h2><div class="przewijane" data-scroll="pp">${fakt}</div></div>
     <div class="karta"><h2>Ważne maile</h2><div class="przewijane" data-scroll="mail">${poczta}</div></div></div>`;

@@ -291,8 +291,18 @@ def glances():
     ql, mem, load = d["quicklook"] or {}, d["mem"] or {}, d["load"] or {}
     temps = [s for s in (d["sensors"] or []) if isinstance(s, dict) and s.get("type") == "temperature_core"]
     cpu_temp = max((s.get("value") or 0 for s in temps), default=None) if temps else None
-    dyski = [{"mnt": f.get("mnt_point"), "proc": f.get("percent"), "uzyte": f.get("used"), "razem": f.get("size")}
-             for f in (d["fs"] or []) if isinstance(f, dict) and not str(f.get("mnt_point", "")).startswith(("/boot", "/snap"))]
+    # Glances w kontenerze widzi dyski hosta pod /host — bierzemy tylko je; reszta to pliki wstrzyknięte w kontener
+    # (/etc/hosts od Dockera, /usr/bin/nvidia-* od NVIDIA Container Toolkit), które Glances pokazuje jako dyski
+    dyski = []
+    for f in d["fs"] or []:
+        mnt = str(f.get("mnt_point") or "") if isinstance(f, dict) else ""
+        if mnt != "/host" and not mnt.startswith("/host/"):
+            continue
+        mnt = mnt[5:] or "/"
+        if mnt.startswith(("/boot", "/snap", "/var/lib/docker", "/run", "/usr")) or any(x["mnt"] == mnt for x in dyski):
+            continue
+        dyski.append({"mnt": mnt, "proc": f.get("percent"), "uzyte": f.get("used"), "razem": f.get("size")})
+    # GPU: wtyczka gpu Glancesa (NVML) — wymaga dostępu kontenera do karty (serwer/live/monitoring)
     gpu = [{"nazwa": x.get("name"), "proc": x.get("proc"), "mem": x.get("mem"), "temp": x.get("temperature")}
            for x in (d["gpu"] or []) if isinstance(x, dict)]
     kont = []

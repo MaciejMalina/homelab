@@ -3730,8 +3730,8 @@ class H(BaseHTTPRequestHandler):
             return self.odpowiedz(200, {"ok": True})
         if sc == "/api/jarvis":
             return self.odpowiedz(200, jarvis_api(b.get("tekst")))
-        if m := re.fullmatch(r"/api/paczka/([\w:.@+-]{1,200})/odebrana", sc):
-            return self.odpowiedz(200, paczka_odebrana(m.group(1)))
+        if m := re.fullmatch(r"/api/paczka/([\w:.@+%-]{1,300})/odebrana", sc):   # id = konto:uv:uid, z panelu przychodzi zakodowane (%40, %3A)
+            return self.odpowiedz(200, paczka_odebrana(urllib.parse.unquote(m.group(1))))
         if sc == "/api/claude":
             return self.odpowiedz(200, claude_zdarzenie(b))
         if sc == "/api/dobranoc/anuluj":
