@@ -71,6 +71,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import glos_nauka
 import zrodla as Z
 
 E = os.environ.get
@@ -2845,7 +2846,7 @@ REG_WTEDY = {"powiedz": "Powiedz i pokaż", "baner": "Baner (bez głosu)", "disc
              "gniazdo": "Gniazdo", "stanowisko": "Stanowisko", "ekran": "Ekran panelu", "brief": "Brief dnia",
              "komenda": "Komenda JARVIS-a"}
 REG_WAR = {"lista": "Lista nie jest pusta", "paczka": "Czeka paczka do odbioru"}
-REG_HIST_MAX = 40
+REG_HIST_MAX = 300   # (2026-12-02) było 40 — „Odchodzę od biurka” wypychało rzadkie reguły z przeglądu na sucho
 _reg_lock = threading.Lock()
 _reg_mark = {}                       # id reguły -> znaczniki (raz na nieobecność / powrót / dzień / wydarzenie)
 _reg_qbit = {"snap": None, "ts": 0}  # hash -> postęp z poprzedniego sprawdzenia
@@ -3521,13 +3522,13 @@ class H(BaseHTTPRequestHandler):
     def blad(self, kod, msg):
         self.odpowiedz(kod, {"error": msg})
 
-    def cialo(self):
+    def cialo(self, limit=65536):
         if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
             raise PermissionError("wymagany Content-Type: application/json")
         if PANEL_TOKEN and not hmac.compare_digest(self.headers.get("X-Panel-Token") or "", PANEL_TOKEN):
             raise LookupError("zły albo brak X-Panel-Token")
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 65536:
+        if n > limit:
             raise ValueError("za duże żądanie")
         d = json.loads(self.rfile.read(n) or b"{}")
         if not isinstance(d, dict):
@@ -3598,6 +3599,11 @@ class H(BaseHTTPRequestHandler):
         sc = self.sciezka()
         if sc == "/api/health":
             return self.odpowiedz(200, {"ok": True})
+        # nauka głosu „Hey Jarvis” (glos_nauka.py): telefon pobiera swój weryfikator mówcy
+        if sc == "/api/glos/model":
+            return self.odpowiedz(200, {"model": glos_nauka.model()})
+        if sc == "/api/glos":
+            return self.odpowiedz(200, glos_nauka.statystyki())
         if sc == "/api/dash":
             return self.odpowiedz(200, dash())
         if sc == "/api/kalendarz/pogoda":   # poranny raport n8n (serwer -> malinka po LAN/Tailscale)
@@ -3638,6 +3644,10 @@ class H(BaseHTTPRequestHandler):
 
     def _post(self):
         sc = self.sciezka()
+        if m := re.fullmatch(r"/api/glos/(nauka|falszywe|cofnij)", sc):
+            # próbki z nauki to kilkaset wektorów cech + WAV — osobny, większy limit tylko tutaj
+            b = self.cialo(limit=12 * 1024 * 1024)
+            return self.odpowiedz(200, getattr(glos_nauka, m.group(1))(b))
         b = self.cialo()
         if sc == "/api/screen":
             return self.odpowiedz(200, ustaw_ekran(b.get("mode"), b.get("minutes")))
@@ -3772,6 +3782,7 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(DATA_DIR, exist_ok=True)
+    glos_nauka.init(DATA_DIR)
     print(f"jarvis-panel: port {PORT}, serwer {SERVER_IP or '(brak SERVER_IP)'}, "
           f"Kuma {'klucz' if KUMA_API_KEY else KUMA_STATUS_SLUG or 'nie'}, komputery {len(Z.lista_pc())}, "
           f"token {'tak' if PANEL_TOKEN else 'nie'}", flush=True)

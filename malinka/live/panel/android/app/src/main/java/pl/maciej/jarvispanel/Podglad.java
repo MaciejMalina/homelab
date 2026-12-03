@@ -124,8 +124,11 @@ final class Podglad extends View {
             float px = x + pw * glos.diagProg;
             c.drawRect(px - dp, py - 2 * dp, px + dp, py + ph + 2 * dp, pasek);
             y += lh;
-            c.drawText(String.format(Locale.ROOT, "Hey Jarvis: %.2f  szczyt %.2f  próg %.2f (2 kolejne ramki)",
-                    glos.diagWynik, glos.diagMax, glos.diagProg), x, y, tekst);
+            c.drawText(glos.maModelGlosu()
+                    ? String.format(Locale.ROOT, "Hey Jarvis: %.2f  szczyt %.2f  bramka %.2f  |  Twój głos: %s",
+                            glos.diagWynik, glos.diagMax, Glos.WER_BRAMKA, glos.diagWer < 0 ? "—" : String.format(Locale.ROOT, "%.2f", glos.diagWer))
+                    : String.format(Locale.ROOT, "Hey Jarvis: %.2f  szczyt %.2f  próg %.2f (2 kolejne ramki, brak modelu głosu)",
+                            glos.diagWynik, glos.diagMax, glos.diagProg), x, y, tekst);
             y += lh;
             Glos.Klaskacz k = glos.diagKlaskacz;
             c.drawText(glos.diagKlaski && k != null

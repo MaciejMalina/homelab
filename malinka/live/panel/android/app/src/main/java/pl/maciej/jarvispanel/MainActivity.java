@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private SharedPreferences prefs;
     private boolean uspiony = false;
+    private boolean naukaTrwa = false;          // „Naucz mój głos”: strona nie może wtedy uśpić ekranu
     private Gesty gesty;
     private Glos glos;
     private Podglad podglad;
@@ -422,8 +423,32 @@ public class MainActivity extends Activity {
         t6.setText("Twarz włącza monitor od: % szerokości kadru (np. 13)");
         EditText twarzMin = poleLiczby(100 * prefs.getFloat("twarz_min", Gesty.TWARZ_MIN));
         TextView t7 = new TextView(this);
-        t7.setText("Próg „Hey Jarvis” 0,10–0,95 (wyżej = mniej fałszywych)");
+        t7.setText("Próg „Hey Jarvis” bez modelu głosu 0,10–0,95 (wyżej = mniej fałszywych)");
         EditText micProg = poleLiczby(prefs.getFloat("mic_prog", 0.4f));
+        // 1.8: weryfikator mówcy — budzi tylko Twój głos (model uczony na malince z Twoich nagrań)
+        TextView tw = new TextView(this);
+        tw.setText("\n" + (glos != null ? glos.opisModeluGlosu() : "Model głosu: brak"));
+        CheckBox werPole = new CheckBox(this);
+        werPole.setText("Budź tylko na mój głos (gdy model jest wyuczony; bez modelu działa próg wyżej)");
+        werPole.setChecked(prefs.getBoolean("wer", true));
+        TextView tw2 = new TextView(this);
+        tw2.setText("Próg weryfikatora głosu 0–0,95 (0 = automatyczny z nauki; wyżej = trudniej obudzić)");
+        EditText werProg = poleLiczby(prefs.getFloat("wer_prog", 0f));
+        final AlertDialog[] okno = new AlertDialog[1];
+        android.widget.Button naucz = new android.widget.Button(this);
+        naucz.setText("🎙  Naucz mój głos (ok. 1 min)");
+        naucz.setOnClickListener(v -> {
+            if (okno[0] != null) okno[0].dismiss();
+            naukaGlosu();
+        });
+        android.widget.Button cofnij = new android.widget.Button(this);
+        cofnij.setText("Cofnij ostatnie fałszywe wybudzenie (to jednak byłem ja)");
+        cofnij.setOnClickListener(v -> {
+            if (glos != null) glos.cofnijFalszywe(msg -> {
+                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show();
+                tw.setText("\n" + glos.opisModeluGlosu());
+            });
+        });
         TextView t8 = new TextView(this);
         t8.setText("Maks. wzmocnienie mikrofonu 1–16 (niżej = mniej szumu)");
         EditText micWzm = poleLiczby(prefs.getFloat("mic_wzm", 8f));
@@ -499,6 +524,12 @@ public class MainActivity extends Activity {
         l.addView(podgladPole);
         l.addView(t6);
         l.addView(twarzMin);
+        l.addView(tw);
+        l.addView(naucz);
+        l.addView(werPole);
+        l.addView(tw2);
+        l.addView(werProg);
+        l.addView(cofnij);
         l.addView(t7);
         l.addView(micProg);
         l.addView(t8);
@@ -513,7 +544,7 @@ public class MainActivity extends Activity {
         android.widget.ScrollView przewijanie = new android.widget.ScrollView(this);   // w poziomie nie mieści się bez przewijania
         przewijanie.addView(l);
 
-        new AlertDialog.Builder(this)
+        okno[0] = new AlertDialog.Builder(this)
                 .setTitle("JARVIS Panel — ustawienia")
                 .setView(przewijanie)
                 .setPositiveButton("Zapisz", (d, w) -> {
@@ -539,6 +570,8 @@ public class MainActivity extends Activity {
                             .putBoolean("podglad", podgladPole.isChecked())
                             .putFloat("twarz_min", liczba(twarzMin, 100 * Gesty.TWARZ_MIN, 3f, 60f) / 100f)
                             .putFloat("mic_prog", liczba(micProg, 0.4f, 0.1f, 0.95f))
+                            .putBoolean("wer", werPole.isChecked())
+                            .putFloat("wer_prog", liczba(werProg, 0f, 0f, 0.95f))
                             .putFloat("mic_wzm", liczba(micWzm, 8f, 1f, 16f))
                             .putBoolean("klaski", klaskiPole.isChecked())
                             .putInt("mic_zrodlo", Math.max(0, zrodloLista.getSelectedItemPosition()))
@@ -570,11 +603,59 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ------------------------------------------------------------------ „Naucz mój głos”
+    private void naukaGlosu() {
+        if (glos == null) return;
+        ustawSen(false);
+        naukaTrwa = true;
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (20 * d);
+        l.setPadding(pad, pad, pad, pad);
+        TextView naglowek = new TextView(this);
+        naglowek.setTextSize(20);
+        naglowek.setText("Przygotowanie…");
+        TextView tresc = new TextView(this);
+        tresc.setTextSize(26);
+        tresc.setPadding(0, (int) (12 * d), 0, 0);
+        tresc.setText("Za chwilę: 6 × „Hey Jarvis”, potem 20 s czytania na głos i 6 s ciszy.");
+        l.addView(naglowek);
+        l.addView(tresc);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(l);
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Naucz mój głos")
+                .setView(sv)
+                .setCancelable(false)
+                .setNegativeButton("Przerwij", (x, w) -> glos.przerwijNauke())
+                .show();
+        glos.naukaGlosu(new Glos.PostepNauki() {
+            @Override public void postep(String n, String t) {
+                naglowek.setText(n);
+                tresc.setText(t);
+            }
+
+            @Override public void koniec(boolean ok, String t) {
+                naukaTrwa = false;
+                if (dlg.isShowing()) dlg.dismiss();
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(ok ? "Nauka głosu — gotowe" : "Nauka głosu — nie wyszło")
+                        .setMessage(t)
+                        .setPositiveButton("OK", null)
+                        .setOnDismissListener(z -> pelnyEkran())
+                        .show();
+            }
+        });
+    }
+
     // ------------------------------------------------------------------ mostek JS: window.JarvisPanel
     public class Most {
         @JavascriptInterface
         public void setSleep(boolean sen) {
-            h.post(() -> ustawSen(sen));
+            h.post(() -> {
+                if (!(sen && naukaTrwa)) ustawSen(sen);
+            });
         }
 
         /** Strona: przeczytaj odpowiedź JARVIS-a na głos. */

@@ -21,10 +21,21 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.tensorflow.lite.Interpreter;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.MappedByteBuffer;
@@ -105,6 +116,38 @@ final class Glos {
 
     private final Runnable wznow = this::wznowNasluch;
 
+    // ------------------------------------------------------------------ weryfikator mówcy (1.8, „Naucz mój głos”)
+    // Bazowy model „Hey Jarvis” daje wynik 0..1; od WER_BRAMKA pytamy mały model wyuczony na Twoim głosie (malinka,
+    // glos_nauka.py), czy to Ty. Budzi tylko jego zgoda — wtedy bazowy próg może być nisko (łapie z dalej), a obce
+    // dźwięki i głosy odpadają. Bez wyuczonego modelu działa stara reguła (2 kolejne kawałki nad progiem).
+    static final float WER_BRAMKA = 0.1f;               // jak custom_verifier_threshold w openWakeWord
+    private static final int WER_DIM = 16 * EMB;
+    private static final long FALSZYWE_PO_NAUCE_MS = 10 * 60_000L;   // tuż po nauce testujesz — tego nie uczymy
+    private static final int SUROWE_KAWALKI = 25;       // ~2 s dźwięku przed wybudzeniem (WAV fałszywki na malince)
+    private volatile Weryfikator wer;
+    volatile float diagWer = -1f;                       // ostatni wynik weryfikatora (podgląd)
+    private final ArrayDeque<short[]> surowe = new ArrayDeque<>();
+    private final ArrayList<float[]> cechyWake = new ArrayList<>();
+    private short[] audioWake = new short[0];
+    private float wakeWynik = 0f;
+    private float wakeP = -1f;
+    private boolean wakeZeSlowa = false;                // wybudzenie słowem (nie przyciskiem/klaśnięciem)
+    private long naukaKoniec = -FALSZYWE_PO_NAUCE_MS;
+    private volatile boolean nauka = false;
+    private volatile boolean naukaPrzerwij = false;
+
+    interface PostepNauki {
+        void postep(String naglowek, String tekst);
+        void koniec(boolean ok, String tekst);
+    }
+
+    /** Do czytania w kroku 2 nauki — zwykła mowa i typowe polecenia, bez słowa-klucza. */
+    static final String TEKST_DO_CZYTANIA = "Dzisiaj rano wypiłem kawę i sprawdziłem pogodę na cały dzień. "
+            + "Po południu chcę posprzątać biurko, odpisać na kilka maili i zrobić zakupy. "
+            + "Włącz muzykę, zgaś światło, jaka jest temperatura w pokoju? "
+            + "Przypomnij mi jutro o rachunku za prąd i dodaj mleko do listy zakupów. "
+            + "Wieczorem może obejrzę jakiś serial albo pogram ze znajomymi na Discordzie.";
+
     // podgląd diagnostyczny (Podglad.java) — zapisywane w wątku nasłuchu, czytane w wątku głównym
     volatile float diagWynik = 0f;        // wynik „Hey Jarvis” z ostatniego kawałka
     volatile float diagMax = 0f;          // szczyt z ostatnich ~2 s (opada)
@@ -123,6 +166,8 @@ final class Glos {
         this.h = h;
         this.sluchacz = sluchacz;
         utworzTts();
+        wczytajModelGlosu();
+        synchronizujModelGlosu();
     }
 
     private void utworzTts() {
@@ -204,7 +249,8 @@ final class Glos {
 
     /** Przycisk 🎙️ na panelu — mów bez słowa-klucza. */
     void sluchajTeraz() {
-        if (zajety) return;
+        if (zajety || nauka) return;
+        wakeZeSlowa = false;
         if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             sluchacz.zdarzenie("blad", "Brak uprawnienia do mikrofonu");
             return;
@@ -214,6 +260,7 @@ final class Glos {
 
     /** Odpowiedź na głos. Nasłuch słowa-klucza wraca po skończeniu mówienia (żeby JARVIS nie obudził sam siebie). */
     void mow(String tekst) {
+        if (nauka) return;
         h.removeCallbacks(wznow);
         if (tekst == null || tekst.trim().isEmpty()) {
             wznowNasluch();
@@ -317,6 +364,7 @@ final class Glos {
 
     private void wznowNasluch() {
         h.removeCallbacks(wznow);
+        if (nauka) return;
         zajety = false;
         aktualizuj();
     }
@@ -333,6 +381,10 @@ final class Glos {
             float wzm = Math.max(1f, Math.min(16f, pr.getFloat("mic_wzm", WZM_MAX)));
             float prog = Math.max(0.1f, Math.min(0.95f, pr.getFloat("mic_prog", PROG)));
             boolean klaski = pr.getBoolean("klaski", false);   // 1.7: domyślnie wyłączone (dwuklik myszką = fałszywe klaśnięcie)
+            boolean werWl = pr.getBoolean("wer", true);
+            float werProgUzytk = pr.getFloat("wer_prog", 0f);    // 0 = próg z treningu
+            ArrayList<float[]> seria = new ArrayList<>();         // cechy kolejnych kawałków nad bramką (do fałszywki)
+            surowe.clear();
             diagZrodlo = zr;
             float klaskDb = Math.max(6f, Math.min(40f, pr.getFloat("klask_db", KLASK_DB)));
             Klaskacz klaskacz = klaski ? new Klaskacz(klaskDb) : null;
@@ -346,8 +398,11 @@ final class Glos {
             int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             ar = new AudioRecord(zrodla[zr], RATE, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, Math.max(min, CHUNK * 2 * 4));
-            Log.i(TAG, String.format(Locale.ROOT, "mikrofon: zrodlo=%d wzm=%.1f prog=%.2f ramek=%d klaski=%s(%.0f dB)",
-                    zr, wzm, prog, RAMEK_WAKE, klaski, klaskDb));
+            Weryfikator w0 = wer;
+            Log.i(TAG, String.format(Locale.ROOT, "mikrofon: zrodlo=%d wzm=%.1f prog=%.2f ramek=%d klaski=%s(%.0f dB) weryfikator=%s",
+                    zr, wzm, prog, RAMEK_WAKE, klaski, klaskDb,
+                    !werWl ? "wyłączony" : w0 == null ? "brak (Naucz mój głos)"
+                            : String.format(Locale.ROOT, "v%d próg %.2f", w0.wersja, werProgUzytk > 0 ? werProgUzytk : w0.prog)));
             if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
                 stan = "mikrofon niedostępny";
                 return;
@@ -372,6 +427,8 @@ final class Glos {
                     n += r;
                 }
                 if (!nasluchuje) break;
+                surowe.addLast(buf.clone());
+                if (surowe.size() > SUROWE_KAWALKI) surowe.removeFirst();
                 int szczytKaw = 0;
                 double kwKaw = 0;
                 for (int i = 0; i < CHUNK; i++) {
@@ -387,6 +444,7 @@ final class Glos {
                 if (klaskacz != null && klaskacz.kawalek(buf)) {
                     Log.i(TAG, String.format(Locale.ROOT, "KLASK x2 (+%.0f dB ponad tło)", klaskacz.ostatniDb));
                     diagZdarzenie = "klaśnięcie ×2 " + godzina();
+                    zapamietajWake(null, 0f, -1f, false);
                     nasluchuje = false;
                     h.post(this::poSlowieKluczu);
                     break;
@@ -420,6 +478,31 @@ final class Glos {
                     szczyt = 0;
                     ostLog = t;
                 }
+                Weryfikator wr = werWl ? wer : null;
+                if (wr != null) {
+                    // weryfikator mówcy: każdy kawałek od bramki sprawdzamy; budzi tylko „to Ty”
+                    if (s >= WER_BRAMKA) {
+                        float[] c = cechy();
+                        float pw = wr.p(c);
+                        diagWer = pw;
+                        seria.add(c);
+                        if (seria.size() > 4) seria.remove(0);
+                        float pg = werProgUzytk > 0 ? werProgUzytk : wr.prog;
+                        Log.d(TAG, String.format(Locale.ROOT, "weryfikator: wynik %.3f -> głos %.3f (próg %.2f)", s, pw, pg));
+                        if (pw >= pg) {
+                            Log.i(TAG, String.format(Locale.ROOT, "WAKE %.3f, głos %.3f", s, pw));
+                            diagZdarzenie = String.format(Locale.ROOT, "Hey Jarvis %.2f, głos %.2f %s", s, pw, godzina());
+                            zapamietajWake(seria, s, pw, true);
+                            nasluchuje = false;
+                            h.post(this::poSlowieKluczu);
+                            break;
+                        }
+                        diagZdarzenie = String.format(Locale.ROOT, "nie Twój głos? %.2f/%.2f (wynik %.2f) %s", pw, pg, s, godzina());
+                    } else {
+                        seria.clear();
+                    }
+                    continue;
+                }
                 // słowo-klucz dopiero po RAMEK_WAKE kolejnych kawałkach nad progiem — pojedynczy skok (szum, stuk) odpada
                 if (s >= prog) {
                     if (nadProgiem == 0) pierwszyNad = s;
@@ -432,6 +515,7 @@ final class Glos {
                 if (nadProgiem >= RAMEK_WAKE) {
                     Log.i(TAG, String.format(Locale.ROOT, "WAKE %.3f (%d kawałki nad progiem)", s, nadProgiem));
                     diagZdarzenie = String.format(Locale.ROOT, "Hey Jarvis %.2f %s", s, godzina());
+                    zapamietajWake(null, s, -1f, true);
                     nasluchuje = false;
                     h.post(this::poSlowieKluczu);
                     break;
@@ -554,7 +638,7 @@ final class Glos {
     }
 
     private void poSlowieKluczu() {
-        if (zajety) return;
+        if (zajety || nauka) return;
         rozpocznijPolecenie();
     }
 
@@ -598,9 +682,11 @@ final class Glos {
                     String t = pierwszy(wyniki);
                     if (t.isEmpty()) {
                         sluchacz.zdarzenie("blad", "Nie usłyszałem");
+                        poWybudzeniu(false);
                         wznowNasluch();
                         return;
                     }
+                    poWybudzeniu(true);
                     Log.i(TAG, "POLECENIE: " + t);
                     stan = "czeka na odpowiedź";
                     sluchacz.zdarzenie("tekst", t);
@@ -610,6 +696,9 @@ final class Glos {
 
                 @Override public void onError(int kod) {
                     Log.w(TAG, "rozpoznawanie: blad " + kod);
+                    // bez polecenia po „Hey Jarvis” = najpewniej fałszywe wybudzenie; błędy sieci itp. nic nie mówią
+                    if (kod == SpeechRecognizer.ERROR_NO_MATCH || kod == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) poWybudzeniu(false);
+                    else wakeZeSlowa = false;
                     sluchacz.zdarzenie("blad", opisBledu(kod));
                     wznowNasluch();
                 }
@@ -736,5 +825,382 @@ final class Glos {
         ww.run(wwWe, wwWy);
         wwWy.rewind();
         return wwWy.getFloat();
+    }
+
+    /** Bieżące cechy (16 embeddingów × 96) — dokładnie wejście modelu hey_jarvis i weryfikatora. */
+    private float[] cechy() {
+        float[] c = new float[WER_DIM];
+        int i = 0;
+        for (float[] r : embHist) {
+            System.arraycopy(r, 0, c, i, EMB);
+            i += EMB;
+        }
+        return c;
+    }
+
+    // ------------------------------------------------------------------ fałszywe wybudzenia (wątek nasłuchu → główny)
+    private void zapamietajWake(java.util.List<float[]> seria, float s, float p, boolean zeSlowa) {
+        cechyWake.clear();
+        if (seria != null) cechyWake.addAll(seria);
+        int n = 0;
+        for (short[] k : surowe) n += k.length;
+        short[] a = new short[n];
+        int o = 0;
+        for (short[] k : surowe) {
+            System.arraycopy(k, 0, a, o, k.length);
+            o += k.length;
+        }
+        audioWake = a;
+        wakeWynik = s;
+        wakeP = p;
+        wakeZeSlowa = zeSlowa;
+    }
+
+    /** Wołane po rozpoznawaniu: było polecenie albo nie. „Hey Jarvis” bez polecenia uczy model „to nie ja”. */
+    private void poWybudzeniu(boolean bylo) {
+        boolean zeSlowa = wakeZeSlowa;
+        wakeZeSlowa = false;
+        if (bylo || !zeSlowa || wer == null || cechyWake.isEmpty()) return;
+        if (SystemClock.elapsedRealtime() - naukaKoniec < FALSZYWE_PO_NAUCE_MS) {
+            Log.i(TAG, "fałszywe wybudzenie tuż po nauce — nie zgłaszam (pewnie test)");
+            return;
+        }
+        final java.util.List<float[]> c = new ArrayList<>(cechyWake);
+        final short[] a = audioWake;
+        final float s = wakeWynik, p = wakeP;
+        new Thread(() -> {
+            try {
+                JSONObject b = new JSONObject();
+                JSONArray l = new JSONArray();
+                for (float[] v : c) l.put(b64(v));
+                b.put("cechy", l).put("wav", Base64Wav.wav(a, RATE)).put("wynik", s).put("p", p);
+                JSONObject odp = http("POST", "/api/glos/falszywe", b.toString());
+                ustawModelGlosu(odp.optJSONObject("model"), true);
+                Log.i(TAG, "fałszywe wybudzenie wysłane: " + odp.optString("zapisane"));
+            } catch (Exception e) {
+                Log.w(TAG, "fałszywe wybudzenie: nie wysłałem", e);
+            }
+        }, "jarvis-falszywe").start();
+    }
+
+    /** Ustawienia → „Cofnij ostatnie fałszywe wybudzenie” (gdy to jednak był Twój głos). */
+    void cofnijFalszywe(java.util.function.Consumer<String> wynik) {
+        new Thread(() -> {
+            String msg;
+            try {
+                JSONObject odp = http("POST", "/api/glos/cofnij", "{}");
+                ustawModelGlosu(odp.optJSONObject("model"), true);
+                msg = "Usunięte: " + odp.optString("usuniete") + " — model przeuczony";
+            } catch (Exception e) {
+                msg = "Nie udało się: " + e.getMessage();
+            }
+            final String m = msg;
+            h.post(() -> wynik.accept(m));
+        }, "jarvis-cofnij").start();
+    }
+
+    // ------------------------------------------------------------------ model głosu: plik w appce + malinka
+    private File plikModelu() {
+        return new File(act.getFilesDir(), "weryfikator.json");
+    }
+
+    private void wczytajModelGlosu() {
+        File f = plikModelu();
+        if (!f.exists()) return;
+        try (FileInputStream in = new FileInputStream(f)) {
+            ustawModelGlosu(new JSONObject(new String(czytaj(in), StandardCharsets.UTF_8)), false);
+        } catch (Exception e) {
+            Log.w(TAG, "model głosu: nie wczytałem pliku", e);
+        }
+    }
+
+    /** Przy starcie: nowszy model z malinki (np. przeuczony po fałszywym wybudzeniu, gdy appka była wyłączona). */
+    void synchronizujModelGlosu() {
+        new Thread(() -> {
+            try {
+                JSONObject m = http("GET", "/api/glos/model", null).optJSONObject("model");
+                Weryfikator w = wer;
+                if (m != null && (w == null || w.wersja != m.optLong("wersja"))) ustawModelGlosu(m, true);
+            } catch (Exception e) {
+                Log.w(TAG, "model głosu: malinka niedostępna (" + e.getMessage() + ")");
+            }
+        }, "jarvis-model").start();
+    }
+
+    private void ustawModelGlosu(JSONObject m, boolean zapisz) throws JSONException, IOException {
+        if (m == null) return;
+        Weryfikator w = Weryfikator.zJson(m, WER_DIM);
+        if (zapisz) {
+            File tmp = new File(act.getFilesDir(), "weryfikator.json.tmp");
+            try (FileOutputStream o = new FileOutputStream(tmp)) {
+                o.write(m.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (!tmp.renameTo(plikModelu())) throw new IOException("nie zapisałem modelu głosu");
+        }
+        wer = w;
+        Log.i(TAG, String.format(Locale.ROOT, "model głosu v%d: %d próbek Twojego głosu, %d innych, %d fałszywych, próg %.2f",
+                w.wersja, w.nPoz, w.nNeg, w.nFalszywe, w.prog));
+        h.post(this::restartNasluch);   // pętla czyta weryfikator i próg przy starcie
+    }
+
+    boolean maModelGlosu() {
+        return wer != null;
+    }
+
+    /** Opis do ustawień. */
+    String opisModeluGlosu() {
+        Weryfikator w = wer;
+        if (w == null) return "Model głosu: jeszcze nie wyuczony — kliknij „Naucz mój głos”.";
+        return String.format(Locale.ROOT, "Model głosu: %s — %d próbek Twojego „Hey Jarvis”, %d innej mowy, %d fałszywych wybudzeń; próg z nauki %.2f",
+                new java.text.SimpleDateFormat("d.MM HH:mm", Locale.ROOT).format(new java.util.Date(w.wersja * 1000)),
+                w.nPoz, w.nNeg, w.nFalszywe, w.prog);
+    }
+
+    // ------------------------------------------------------------------ HTTP do malinki
+    private JSONObject http(String metoda, String sciezka, String cialo) throws IOException, JSONException {
+        android.content.SharedPreferences pr = act.getSharedPreferences("panel", Activity.MODE_PRIVATE);
+        URL u = new URL(new URL(pr.getString("url", MainActivity.DOMYSLNY_URL)), sciezka);
+        HttpURLConnection c = (HttpURLConnection) u.openConnection();
+        try {
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(90_000);
+            c.setRequestMethod(metoda);
+            String tok = pr.getString("token", "");
+            if (!tok.isEmpty()) c.setRequestProperty("X-Panel-Token", tok);
+            if (cialo != null) {
+                byte[] b = cialo.getBytes(StandardCharsets.UTF_8);
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                c.setFixedLengthStreamingMode(b.length);
+                try (OutputStream o = c.getOutputStream()) {
+                    o.write(b);
+                }
+            }
+            int kod = c.getResponseCode();
+            InputStream in = kod < 400 ? c.getInputStream() : c.getErrorStream();
+            String txt = in == null ? "" : new String(czytaj(in), StandardCharsets.UTF_8);
+            JSONObject j = txt.isEmpty() ? new JSONObject() : new JSONObject(txt);
+            if (kod >= 400) throw new IOException(j.optString("error", "HTTP " + kod));
+            return j;
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static byte[] czytaj(InputStream in) throws IOException {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        byte[] b = new byte[16384];
+        int n;
+        while ((n = in.read(b)) > 0) o.write(b, 0, n);
+        return o.toByteArray();
+    }
+
+    private static String b64(float[] v) {
+        ByteBuffer bb = ByteBuffer.allocate(v.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (float f : v) bb.putFloat(f);
+        return android.util.Base64.encodeToString(bb.array(), android.util.Base64.NO_WRAP);
+    }
+
+    // ------------------------------------------------------------------ „Naucz mój głos” (ok. 1 min)
+    private static final int NAUKA_RAZY = 6;
+    private static final int NAUKA_WSTEP = 2 * RATE;            // 2 s rozbiegu (model potrzebuje ~1,3 s historii)
+    private static final int NAUKA_OKNO = RATE * 7 / 2;         // 3,5 s na jedno „Hey Jarvis”
+    private static final int NAUKA_MOW = RATE * 9 / 5;          // przez pierwsze 1,8 s okna napis „MÓW”
+    private static final int NAUKA_MOWA_S = 20;
+    private static final int NAUKA_CISZA_S = 6;
+    private static final float NAUKA_MIN = 0.05f;               // poniżej tego model w ogóle nie słyszał „Hey Jarvis”
+
+    /** Przerwanie nauki przyciskiem. */
+    private static final class Przerwane extends Exception {
+        Przerwane() {
+            super("przerwane");
+        }
+    }
+
+    void naukaGlosu(PostepNauki cb) {
+        if (nauka) return;
+        nauka = true;
+        naukaPrzerwij = false;
+        h.removeCallbacks(wznow);
+        zajety = true;
+        zatrzymajNasluch();
+        if (rozpoznawanie != null) rozpoznawanie.cancel();
+        if (tts != null) tts.stop();
+        wakeZeSlowa = false;
+        stan = "nauka głosu";
+        new Thread(() -> naukaWatek(cb), "jarvis-nauka").start();
+    }
+
+    void przerwijNauke() {
+        naukaPrzerwij = true;
+    }
+
+    private void naukaWatek(PostepNauki cb) {
+        boolean ok = false;
+        String msg;
+        AudioRecord ar = null;
+        try {
+            if (mel == null) wczytajModele();
+            android.content.SharedPreferences pr = act.getSharedPreferences("panel", Activity.MODE_PRIVATE);
+            int[] zrodla = {MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.UNPROCESSED};
+            int zr = Math.max(0, Math.min(zrodla.length - 1, pr.getInt("mic_zrodlo", 0)));
+            float wzm = Math.max(1f, Math.min(16f, pr.getFloat("mic_wzm", WZM_MAX)));
+            int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            ar = new AudioRecord(zrodla[zr], RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    Math.max(min, CHUNK * 2 * 4));
+            if (ar.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("mikrofon niedostępny");
+            ar.startRecording();
+
+            // krok 1: 6 × „Hey Jarvis” w jednym ciągłym nagraniu (model potrzebuje kontekstu przed słowem)
+            short[] poz = new short[NAUKA_WSTEP + NAUKA_RAZY * NAUKA_OKNO];
+            postep(cb, "Krok 1/3: „Hey Jarvis”", "Przygotuj się. Mów normalnie, z miejsca, z którego zwykle wołasz JARVIS-a.");
+            nagraj(ar, poz, 0, NAUKA_WSTEP);
+            for (int i = 0; i < NAUKA_RAZY; i++) {
+                int o = NAUKA_WSTEP + i * NAUKA_OKNO;
+                postep(cb, "Krok 1/3: „Hey Jarvis” (" + (i + 1) + "/" + NAUKA_RAZY + ")", "▶  MÓW TERAZ:\n„Hey Jarvis”");
+                nagraj(ar, poz, o, NAUKA_MOW);
+                postep(cb, "Krok 1/3: „Hey Jarvis” (" + (i + 1) + "/" + NAUKA_RAZY + ")", "…");
+                nagraj(ar, poz, o + NAUKA_MOW, NAUKA_OKNO - NAUKA_MOW);
+            }
+            // krok 2: zwykła mowa (to, co NIE ma budzić)
+            short[] mowa = new short[NAUKA_MOWA_S * RATE];
+            for (int t = 0; t < NAUKA_MOWA_S; t++) {
+                postep(cb, "Krok 2/3: zwykła mowa (" + (NAUKA_MOWA_S - t) + " s)", "Czytaj na głos, normalnym tonem:\n\n" + TEKST_DO_CZYTANIA);
+                nagraj(ar, mowa, t * RATE, RATE);
+            }
+            // krok 3: tło pokoju
+            short[] cisza = new short[NAUKA_CISZA_S * RATE];
+            for (int t = 0; t < NAUKA_CISZA_S; t++) {
+                postep(cb, "Krok 3/3: cisza (" + (NAUKA_CISZA_S - t) + " s)", "Nic nie mów — nagrywam zwykłe tło pokoju.");
+                nagraj(ar, cisza, t * RATE, RATE);
+            }
+            ar.stop();
+            ar.release();
+            ar = null;
+
+            postep(cb, "Liczę…", "Analizuję nagrania i uczę model na malince (kilka sekund).");
+            // pozytywne: jak openWakeWord (N=5) — 5 przejść z lekko przesuniętym początkiem, z każdego okna
+            // kawałki wokół szczytu wyniku; przejście 0 mówi, ile „Hey Jarvis” w ogóle było słychać
+            ArrayList<float[]> cechyPoz = new ArrayList<>();
+            int slyszane = 0;
+            float najslabszy = 1f;
+            java.util.Random los = new java.util.Random();
+            for (int przejscie = 0; przejscie < 5; przejscie++) {
+                int off = przejscie == 0 ? 0 : los.nextInt(CHUNK);
+                int n = (poz.length - off) / CHUNK;
+                float[] wyn = new float[n];
+                float[][] cech = new float[n][];
+                analizuj(poz, off, wzm, wyn, cech);
+                for (int i = 0; i < NAUKA_RAZY; i++) {
+                    int k0 = Math.max(0, (NAUKA_WSTEP + i * NAUKA_OKNO - off) / CHUNK);
+                    int k1 = Math.min(n, (NAUKA_WSTEP + (i + 1) * NAUKA_OKNO - off) / CHUNK);
+                    float m = 0f;
+                    for (int k = k0; k < k1; k++) m = Math.max(m, wyn[k]);
+                    if (przejscie == 0 && m >= NAUKA_MIN) {
+                        slyszane++;
+                        najslabszy = Math.min(najslabszy, m);
+                    }
+                    if (m < NAUKA_MIN) continue;
+                    float prog = Math.max(NAUKA_MIN, 0.5f * m);
+                    for (int k = k0; k < k1; k++) if (wyn[k] >= prog && cech[k] != null) cechyPoz.add(cech[k]);
+                }
+            }
+            if (slyszane < 3) {
+                throw new IOException("Model usłyszał „Hey Jarvis” tylko " + slyszane + "/" + NAUKA_RAZY
+                        + " razy. Podejdź bliżej albo mów wyraźniej i spróbuj jeszcze raz.");
+            }
+            // negatywne: każdy kawałek zwykłej mowy i ciszy (po rozbiegu modelu)
+            ArrayList<float[]> cechyNeg = new ArrayList<>();
+            for (short[] nagr : new short[][]{mowa, cisza}) {
+                int n = nagr.length / CHUNK;
+                float[] wyn = new float[n];
+                float[][] cech = new float[n][];
+                analizuj(nagr, 0, wzm, wyn, cech);
+                for (float[] c : cech) if (c != null) cechyNeg.add(c);
+            }
+            sprawdzPrzerwanie();
+
+            JSONObject b = new JSONObject();
+            JSONArray lp = new JSONArray();
+            for (float[] v : cechyPoz) lp.put(b64(v));
+            JSONArray ln = new JSONArray();
+            for (float[] v : cechyNeg) ln.put(b64(v));
+            short[] mowaICisza = new short[mowa.length + cisza.length];
+            System.arraycopy(mowa, 0, mowaICisza, 0, mowa.length);
+            System.arraycopy(cisza, 0, mowaICisza, mowa.length, cisza.length);
+            b.put("poz", lp).put("neg", ln).put("wav_poz", Base64Wav.wav(poz, RATE)).put("wav_neg", Base64Wav.wav(mowaICisza, RATE));
+            JSONObject m = http("POST", "/api/glos/nauka", b.toString()).optJSONObject("model");
+            if (m == null) throw new IOException("malinka nie zwróciła modelu");
+            ustawModelGlosu(m, true);
+            naukaKoniec = SystemClock.elapsedRealtime();
+            ok = true;
+            msg = String.format(Locale.ROOT, "Gotowe! Model usłyszał „Hey Jarvis” %d/%d razy (najsłabiej %.2f).%n%n"
+                            + "Nauczony na %d próbkach Twojego głosu i %d innych. Próg: %.2f.%n%n"
+                            + "Przez 10 minut możesz testować — wybudzenia bez polecenia nie będą liczone jako fałszywe. "
+                            + "Potem każde „Hey Jarvis” bez polecenia uczy model „to nie ja” (powiedz wtedy np. „anuluj”, "
+                            + "jeśli to jednak Ty).",
+                    slyszane, NAUKA_RAZY, najslabszy, m.optInt("n_poz"), m.optInt("n_neg"), m.optDouble("prog"));
+        } catch (Przerwane e) {
+            msg = "Przerwane — model bez zmian.";
+        } catch (Exception e) {
+            Log.w(TAG, "nauka głosu", e);
+            msg = e.getMessage() != null && e.getMessage().contains("„") ? e.getMessage() : "Nie wyszło: " + e;
+        } finally {
+            if (ar != null) {
+                try {
+                    ar.stop();
+                } catch (Exception ignored) {
+                    // nie nagrywał
+                }
+                ar.release();
+            }
+        }
+        final boolean wynikOk = ok;
+        final String wynikMsg = msg;
+        h.post(() -> {
+            nauka = false;
+            stan = "—";
+            cb.koniec(wynikOk, wynikMsg);
+            wznowNasluch();
+        });
+    }
+
+    private void postep(PostepNauki cb, String naglowek, String tekst) {
+        h.post(() -> cb.postep(naglowek, tekst));
+    }
+
+    private void sprawdzPrzerwanie() throws Przerwane {
+        if (naukaPrzerwij) throw new Przerwane();
+    }
+
+    private void nagraj(AudioRecord ar, short[] cel, int od, int ile) throws IOException, Przerwane {
+        int n = 0;
+        while (n < ile) {
+            sprawdzPrzerwanie();
+            int r = ar.read(cel, od + n, Math.min(CHUNK, ile - n));
+            if (r < 0) throw new IOException("AudioRecord.read " + r);
+            n += r;
+        }
+    }
+
+    /** Nagranie → wynik i cechy każdego kawałka 80 ms, dokładnie jak w nasłuchu (to samo AGC i te same modele). */
+    private void analizuj(short[] audio, int off, float wzmMax, float[] wyniki, float[][] cechy) throws Przerwane {
+        resetModelu();
+        float obwiednia = 0f;
+        short[] buf = new short[CHUNK];
+        for (int k = 0; k < wyniki.length; k++) {
+            if ((k & 63) == 0) sprawdzPrzerwanie();
+            System.arraycopy(audio, off + k * CHUNK, buf, 0, CHUNK);
+            int szczytKaw = 0;
+            for (short v : buf) szczytKaw = Math.max(szczytKaw, Math.abs(v));
+            obwiednia = Math.max(szczytKaw, obwiednia * 0.9f);
+            float g = Math.min(wzmMax, Math.max(1f, CEL_SZCZYT / Math.max(obwiednia, 1f)));
+            if (g > 1.001f) {
+                for (int i = 0; i < CHUNK; i++) buf[i] = (short) Math.max(-32768, Math.min(32767, Math.round(buf[i] * g)));
+            }
+            wyniki[k] = przetworz(buf);
+            cechy[k] = embHist.size() >= wwRamek ? cechy() : null;
+        }
     }
 }
