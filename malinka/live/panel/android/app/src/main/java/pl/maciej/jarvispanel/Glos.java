@@ -93,6 +93,14 @@ final class Glos {
     private SpeechRecognizer rozpoznawanie;
     private TextToSpeech tts;
     private boolean ttsGotowy = false;
+    // Syntezator to osobna appka (Google TTS): gdy Sklep Play ją zaktualizuje albo system ją ubije, nasz obiekt
+    // TextToSpeech zostaje odpięty i speak() tylko zwraca ERROR („not bound to TTS engine”). Wtedy tworzymy go od nowa.
+    private static final long TTS_ODNOW_CO_MS = 30_000;     // nie częściej (np. gdy brakuje polskiego głosu)
+    private static final long TTS_CZEKAJACY_MS = 60_000;     // tekst czekający na syntezator po tym czasie przepada
+    private int ttsGen = 0;                                   // stare wywołania onInit (sprzed odnowienia) ignorujemy
+    private long ttsUtworzony = 0;
+    private String ttsCzekajacy = null;
+    private long ttsCzekajacyOd = 0;
     private ToneGenerator ton;
 
     private final Runnable wznow = this::wznowNasluch;
@@ -114,8 +122,35 @@ final class Glos {
         this.act = act;
         this.h = h;
         this.sluchacz = sluchacz;
-        tts = new TextToSpeech(act, s -> {
-            if (s != TextToSpeech.SUCCESS) return;
+        utworzTts();
+    }
+
+    private void utworzTts() {
+        final int gen = ++ttsGen;
+        ttsUtworzony = SystemClock.uptimeMillis();
+        tts = new TextToSpeech(act, s -> h.post(() -> poStarcieTts(gen, s)));
+    }
+
+    /** Ponowne podpięcie do syntezatora; tekst, którego nie udało się powiedzieć, zostanie powiedziany po starcie. */
+    private void odnowTts(String powod) {
+        if (SystemClock.uptimeMillis() - ttsUtworzony < TTS_ODNOW_CO_MS) return;
+        Log.w(TAG, "TTS: podpinam syntezator od nowa (" + powod + ")");
+        ttsGotowy = false;
+        try {
+            if (tts != null) tts.shutdown();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "TTS: shutdown", e);
+        }
+        utworzTts();
+    }
+
+    private void poStarcieTts(int gen, int s) {
+        if (gen != ttsGen) return;
+        if (s != TextToSpeech.SUCCESS) {
+            Log.w(TAG, "TTS: start nieudany (" + s + ")");
+            return;
+        }
+        {
             int r = tts.setLanguage(new Locale("pl", "PL"));
             ttsGotowy = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED;
             ustawGlos(act.getSharedPreferences("panel", Activity.MODE_PRIVATE).getString("glos_tts", ""));
@@ -129,7 +164,11 @@ final class Glos {
                 @Override public void onDone(String id) { h.post(wznow); }
                 @Override public void onError(String id) { h.post(wznow); }
             });
-        });
+            Log.i(TAG, "TTS: gotowy=" + ttsGotowy);
+        }
+        String t = ttsCzekajacy;
+        ttsCzekajacy = null;
+        if (ttsGotowy && t != null && SystemClock.uptimeMillis() - ttsCzekajacyOd < TTS_CZEKAJACY_MS) mow(t);
     }
 
     // ------------------------------------------------------------------ sterowanie (wątek główny)
@@ -176,15 +215,30 @@ final class Glos {
     /** Odpowiedź na głos. Nasłuch słowa-klucza wraca po skończeniu mówienia (żeby JARVIS nie obudził sam siebie). */
     void mow(String tekst) {
         h.removeCallbacks(wznow);
-        if (!ttsGotowy || tekst == null || tekst.trim().isEmpty()) {
+        if (tekst == null || tekst.trim().isEmpty()) {
+            wznowNasluch();
+            return;
+        }
+        if (!ttsGotowy) {
+            czekajNaTts(tekst, "nie gotowy");
             wznowNasluch();
             return;
         }
         zajety = true;
         zatrzymajNasluch();
         stan = "mówi";
-        tts.speak(tekst, TextToSpeech.QUEUE_FLUSH, null, "jarvis-" + SystemClock.uptimeMillis());
+        if (tts.speak(tekst, TextToSpeech.QUEUE_FLUSH, null, "jarvis-" + SystemClock.uptimeMillis()) != TextToSpeech.SUCCESS) {
+            czekajNaTts(tekst, "speak zwrócił błąd");
+            wznowNasluch();
+            return;
+        }
         h.postDelayed(wznow, MAX_MOWIENIE_MS);   // zapas, gdyby TTS nie zgłosił końca
+    }
+
+    private void czekajNaTts(String tekst, String powod) {
+        ttsCzekajacy = tekst;
+        ttsCzekajacyOd = SystemClock.uptimeMillis();
+        odnowTts(powod);
     }
 
     // ------------------------------------------------------------------ głos JARVIS-a (wybór w ustawieniach appki)
@@ -220,13 +274,15 @@ final class Glos {
 
     /** Odsłuch w ustawieniach — bez wstrzymywania nasłuchu (krótka próbka). */
     void probka() {
-        if (ttsGotowy) tts.speak("Dzień dobry, tak brzmi mój głos. Na zewnątrz jest pięć stopni.", TextToSpeech.QUEUE_FLUSH, null, "probka");
+        String t = "Dzień dobry, tak brzmi mój głos. Na zewnątrz jest pięć stopni.";
+        if (!ttsGotowy || tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "probka") != TextToSpeech.SUCCESS) odnowTts("próbka");
     }
 
     void zamknij() {
         h.removeCallbacks(wznow);
         zatrzymajNasluch();
         if (rozpoznawanie != null) rozpoznawanie.destroy();
+        ttsGen++;
         if (tts != null) tts.shutdown();
         if (ton != null) ton.release();
         for (Interpreter i : new Interpreter[]{mel, emb, ww}) if (i != null) i.close();
