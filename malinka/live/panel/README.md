@@ -133,7 +133,7 @@ blokada ekranu **Brak**. Ustawienia appki: przytrzymaj 3 s lewy górny róg.
 8. **MIUI:** JARVIS Panel → Uprawnienia → Autostart: włącz; Bateria → Bez ograniczeń.
 9. **Watchdog + restart tygodniowy** (`telefon/jarvis-watchdog.sh`, od 4.12.2026 — wtedy mediaserver/cameraserver/media.codec
    padały co ~5 s przez kilka godzin i ekran nie wstawał): niedziela 4:00 restart, gdy telefon chodzi > 6 h; restart też wtedy,
-   gdy PID-y tych usług zmienią się ≥ 6 razy w 5 min (nie w pierwszych 10 min po starcie, maks. 3 na dobę). Instalacja:
+   gdy PID-y tych usług zmienią się ≥ 15 razy w 5 min (nie w pierwszych 10 min po starcie, maks. 1 na dobę). Instalacja:
    ```sh
    adb push telefon/jarvis-watchdog.sh /data/local/tmp/
    adb shell su -c 'cp /data/local/tmp/jarvis-watchdog.sh /data/adb/service.d/ && chmod 755 /data/adb/service.d/jarvis-watchdog.sh'

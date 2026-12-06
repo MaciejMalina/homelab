@@ -59,6 +59,10 @@ ss -tnH state established '( sport = :22 )' 2>/dev/null | grep -q . && aktywny "
 UTIL=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d '[:space:]')
 [ -n "$UTIL" ] && [ "$UTIL" -gt 10 ] && aktywny "GPU ${UTIL}%"
 
+# (2026-12-05) ffmpeg w kontenerze Jellyfina = trwa praca w tle (analiza czolowek
+# Intro Skippera na CPU, ekstrakcja klatek/obrazow, transkod) — nie gasic w polowie.
+docker top jellyfin -o args 2>/dev/null | grep -q '[f]fmpeg' && aktywny "Jellyfin: ffmpeg (analiza/transkod)"
+
 # --- 2) Polaczenia z uslugami w Dockerze (Jellyfin, Nextcloud, *arr...) ------
 if command -v conntrack >/dev/null; then
   PORTY=$(docker ps --format '{{.Ports}}' 2>/dev/null | grep -oE ':[0-9]+->[0-9]+/tcp' \
