@@ -6,16 +6,16 @@
 # 2) Watchdog: 4.12.2026 mediaserver/cameraserver/media.codec padały co ~5 s (abort w binderze) przez kilka godzin,
 #    ekran nie wstawał, pomógł dopiero twardy restart. Tu: co 10 s PID-y tych usług; jeśli zmieniły się
 #    >= PROG_ZMIAN razy w ciągu OKNO_S → restart telefonu.
-#    Bezpieczniki: nie w pierwszych 10 min po starcie, maks. 3 restarty watchdoga na dobę.
+#    Bezpieczniki: nie w pierwszych 10 min po starcie, maks. 1 restart watchdoga na dobę.
 # Log: /data/adb/jarvis-watchdog/log (ostatnie ~500 linii).
 
 KAT=/data/adb/jarvis-watchdog
 LOG=$KAT/log
 CO_S=10
 OKNO_S=300
-PROG_ZMIAN=6
+PROG_ZMIAN=15        # 4.12 petla co ~5 s dawala ~30 zmian/5 min (probka co 10 s); 6 lapalo zwykle nocne zdarzenia
 GRACE_S=600
-MAKS_NA_DOBE=3
+MAKS_NA_DOBE=1       # po restarcie trzeba odblokowac telefon - najwyzej 1 restart watchdoga na dobe
 USLUGI="cameraserver mediaserver media.codec"
 
 mkdir -p $KAT
