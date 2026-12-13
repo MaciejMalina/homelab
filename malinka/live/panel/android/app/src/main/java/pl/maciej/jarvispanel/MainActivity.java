@@ -415,6 +415,12 @@ public class MainActivity extends Activity {
         glosPole.setText("Hey Jarvis (mikrofon) — teraz: " + (glos != null ? glos.stan() : "?"));
         glosPole.setChecked(prefs.getBoolean("glos", true));
 
+        // 1.9: malinka gasi monitor po N min bez nikogo przy biurku (reguła „Odchodzę od biurka”) — tu można to wyłączyć;
+        // włączanie monitora twarzą działa dalej. Stan idzie na malinkę w heartbeacie (battery().gaszenie).
+        CheckBox gaszeniePole = new CheckBox(this);
+        gaszeniePole.setText("Wyłączaj monitor, gdy nikogo nie ma przy biurku (reguła „Odchodzę od biurka”)");
+        gaszeniePole.setChecked(prefs.getBoolean("gaszenie", true));
+
         // strojenie obecności i mikrofonu (wartości widać na żywo w podglądzie)
         CheckBox podgladPole = new CheckBox(this);
         podgladPole.setText("Podgląd diagnostyczny (twarz, mikrofon, klaśnięcia)");
@@ -476,6 +482,7 @@ public class MainActivity extends Activity {
         l.addView(jasnosc);
         l.addView(gestyPole);
         l.addView(glosPole);
+        l.addView(gaszeniePole);
 
         // głos JARVIS-a: lista polskich głosów (wybór od razu odtwarza próbkę) + tempo mowy
         final String glosZapisany = prefs.getString("glos_tts", "");
@@ -565,6 +572,7 @@ public class MainActivity extends Activity {
                     boolean g = gestyPole.isChecked();
                     boolean gl = glosPole.isChecked();
                     e.putFloat("jasnosc", val).putBoolean("gesty", g).putBoolean("glos", gl)
+                            .putBoolean("gaszenie", gaszeniePole.isChecked())
                             .putString("glos_tts", nazwy.get(Math.max(0, glosLista.getSelectedItemPosition())))
                             .putFloat("glos_tempo", (tempo.getProgress() + 50) / 100f)
                             .putBoolean("podglad", podgladPole.isChecked())
@@ -703,6 +711,7 @@ public class MainActivity extends Activity {
                 Boolean tw = gesty != null ? gesty.obecnosc() : null;
                 o.put("twarz", tw != null ? tw : JSONObject.NULL);
                 o.put("mikrofon", glos != null ? glos.stan() : "brak");
+                o.put("gaszenie", prefs.getBoolean("gaszenie", true));   // false = malinka nie gasi monitora po odejściu
             } catch (JSONException e) {
                 return "null";
             }
