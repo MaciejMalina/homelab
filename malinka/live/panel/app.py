@@ -481,7 +481,12 @@ def wyczysc_alert():
 def heartbeat(b):
     with stan_lock:
         PANEL.update(ts=teraz(), battery=b.get("battery"), sleeping=b.get("sleeping"))
-    obecnosc((b.get("battery") or {}).get("twarz"))   # co 60 s potwierdzenie stanu z kamery
+    bat = b.get("battery") or {}
+    obecnosc(bat.get("twarz"))   # co 60 s potwierdzenie stanu z kamery
+    g = bat.get("gaszenie")      # appka 1.9+: przełącznik w ustawieniach appki; starsza nie wysyła = bez zmian
+    if isinstance(g, bool) and g != gaszenie_wl():
+        Z.pamiec_set("obecnosc_gaszenie", g)
+        print(f"obecnosc: gaszenie monitora po odejściu {'włączone' if g else 'WYŁĄCZONE'} (ustawienia appki)", flush=True)
     if KUMA_PUSH_PANEL and teraz() - _ostatni_push["ts"] > 55:
         _ostatni_push["ts"] = teraz()
 
@@ -544,10 +549,23 @@ def obecnosc(jest):
             _reg_zdarzenie("obecnosc")
 
 
+def gaszenie_wl():
+    """Czy wolno samo gasić monitor po odejściu od biurka (checkbox w ustawieniach appki, 2026-12-13). Domyślnie tak."""
+    try:
+        return Z.pamiec_get("obecnosc_gaszenie", True) is not False
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _reg_gasi(r):
+    """Reguła wyłącza stanowisko albo gniazdo — tę blokuje wyłączone gaszenie (inne reguły „nikogo przy biurku” działają)."""
+    return any(a.get("typ") in ("stanowisko", "gniazdo") and a.get("akcja") == "off" for a in r.get("wtedy") or [])
+
+
 def straznik_obecnosci():
     while True:
         time.sleep(30)
-        if not OBECNOSC_GNIAZDO or OBECNOSC_WYLACZ_MIN <= 0:
+        if not OBECNOSC_GNIAZDO or OBECNOSC_WYLACZ_MIN <= 0 or not gaszenie_wl():
             continue
         t = teraz()
         with stan_lock:
@@ -3223,7 +3241,10 @@ def _reg_krok():
         with stan_lock:
             o = dict(OBECNOSC)
         if o["jest"] is False and t - o["ts"] < 180:
+            gasi = gaszenie_wl()
             for r in aktywne:
+                if r["gdy"]["typ"] == "nieobecnosc" and not gasi and _reg_gasi(r):
+                    continue   # gaszenie wyłączone w ustawieniach appki
                 if r["gdy"]["typ"] == "nieobecnosc" and t - o["od"] >= r["gdy"]["minuty"] * 60:
                     mk = _reg_mark.setdefault(r["id"], {})
                     if mk.get("nieob") != o["od"]:
