@@ -1,0 +1,25 @@
+# Open WebUI — czat w przegladarce dla modeli z Ollamy (kontener ai_ollama).
+# Obraz bez przypiecia: aktualizuje go sobotni jarvis-zdrowie z rollbackiem.
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open_webui
+    restart: unless-stopped
+    ports:
+      - "3080:8080"
+    volumes:
+      - /mnt/data/openwebui:/app/backend/data
+    environment:
+      - OLLAMA_BASE_URL=http://ai_ollama:11434
+      - ENABLE_OPENAI_API=false
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY}
+      - DEFAULT_USER_ROLE=pending
+      - SCARF_NO_ANALYTICS=true
+      - DO_NOT_TRACK=true
+      - ANONYMIZED_TELEMETRY=false
+    networks:
+      - jarvis_mesh
+
+networks:
+  jarvis_mesh:
+    external: true

@@ -1,6 +1,6 @@
-# Instalacja backupu malinki — krok po kroku
+# Instalacja agenta backupu na malince — krok po kroku
 
-Kolejność ma znaczenie: najpierw malinka (agent + klucz), potem serwer (skrypt + timery).
+Kolejność ma znaczenie: najpierw malinka (agent + klucz), potem serwer (konfiguracja).
 Po każdym kroku jest podane, **jak sprawdzić, że działa**.
 
 ---
@@ -8,25 +8,23 @@ Po każdym kroku jest podane, **jak sprawdzić, że działa**.
 ## Krok 1 — SERWER: klucz i katalogi
 
 ```bash
-sudo mkdir -p /etc/jarvis /opt/jarvis/scripts /mnt/data/backups/malinka/{rootfs,images,meta}
+sudo mkdir -p /etc/jarvis /opt/jarvis/scripts
 sudo chmod 0750 /etc/jarvis
 
 # klucz wyłącznie do backupu, bez hasła (ma działać z crona)
 sudo ssh-keygen -t ed25519 -N '' -C 'jarvis-backup serwer->malinka' -f /root/.ssh/jarvis_backup
 
-# hasło do repozytorium restic — ZAPISZ JE TEŻ POZA SERWEREM (menedżer haseł!)
-# Bez niego backup jest bezużyteczny.
-sudo sh -c 'openssl rand -base64 32 > /etc/jarvis/restic-pass'
-sudo chmod 0600 /etc/jarvis/restic-pass
-sudo cat /etc/jarvis/restic-pass    # <-- przepisz do menedżera haseł TERAZ
+sudo apt install -y rsync curl
 
-sudo apt install -y rsync restic zstd curl smartmontools
+# konfiguracja dla backup.sh i agenta (PI_HOST, DISCORD_WEBHOOK)
+sudo install -m 0640 backup-malinka.env /etc/jarvis/backup-malinka.env
+sudo nano /etc/jarvis/backup-malinka.env
 
 # klucz publiczny do wklejenia na malince:
 sudo cat /root/.ssh/jarvis_backup.pub
 ```
 
-**Weryfikacja:** `sudo restic version` zwraca wersję, `/root/.ssh/jarvis_backup.pub` istnieje.
+**Weryfikacja:** `/root/.ssh/jarvis_backup.pub` istnieje.
 
 ---
 
@@ -64,78 +62,3 @@ ssh -i /root/.ssh/jarvis_backup bkp@malinka 'rm -rf /'
 ```
 
 Jeśli trzeci test **nie** zostanie odrzucony — zatrzymaj się i popraw `authorized_keys`.
-
----
-
-## Krok 3 — SERWER: skrypty i konfiguracja
-
-```bash
-sudo install -m 0750 backup-malinka.sh       /opt/jarvis/scripts/backup-malinka.sh
-sudo install -m 0640 backup-malinka.env      /etc/jarvis/backup-malinka.env
-sudo nano /etc/jarvis/backup-malinka.env     # wpisz PI_HOST i DISCORD_WEBHOOK
-```
-
-**Weryfikacja — najpierw na sucho:**
-
-```bash
-sudo /opt/jarvis/scripts/backup-malinka.sh test
-```
-
-Powinieneś zobaczyć `pong`, listę pierwszych plików z dry-runu rsynca i metadane.
-Dopiero potem pierwszy prawdziwy przebieg (pierwszy rsync trwa najdłużej):
-
-```bash
-sudo time /opt/jarvis/scripts/backup-malinka.sh daily
-sudo restic -r /mnt/data/backups/restic snapshots --tag malinka
-```
-
----
-
-## Krok 4 — SERWER: timery
-
-```bash
-sudo cp systemd/jarvis-backup-malinka*.service systemd/jarvis-backup-malinka*.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now jarvis-backup-malinka.timer jarvis-backup-malinka-image.timer
-systemctl list-timers 'jarvis-*'
-```
-
----
-
-## Krok 5 — MALINKA: pobudka serwera przed backupem
-
-Serwer sam się nie obudzi. W cronie malinki (tam, gdzie już masz WoL):
-
-```cron
-# 03:00 — budzimy serwer; timery na serwerze zrobią resztę o 03:15 i (nd) 03:40
-0 3 * * * /usr/bin/wakeonlan <MAC_SERWERA> >/dev/null 2>&1
-```
-
-`Persistent=true` w timerach oznacza, że jeśli serwer się nie obudzi na czas,
-backup wystartuje natychmiast przy najbliższym starcie systemu.
-
----
-
-## Krok 6 — test odtworzenia (bez tego backup jest tylko nadzieją)
-
-```bash
-# jeden plik z konkretnego snapshotu
-sudo restic -r /mnt/data/backups/restic restore latest \
-     --tag malinka --target /tmp/test-restore \
-     --include /mnt/data/backups/malinka/rootfs/etc/hostname
-cat /tmp/test-restore/mnt/data/backups/malinka/rootfs/etc/hostname
-
-# integralność repozytorium
-sudo /opt/jarvis/scripts/backup-malinka.sh verify
-```
-
-**Wpisz w kalendarz przypomnienie raz na kwartał: wgraj obraz `.img.zst` na
-zapasową kartę/dysk i sprawdź, czy malinka z niego wstaje.** To jedyny sposób,
-żeby wiedzieć, że backup działa.
-
-Odtworzenie obrazu:
-
-```bash
-zstd -dc /mnt/data/backups/malinka/images/malinka-2026-08-30.img.zst \
-  | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
-```

@@ -1,0 +1,6 @@
+# Kafelek w ~/homepage/config/services.yaml na malince, grupa "Sztuczna Inteligencja"
+    - Open WebUI:
+        icon: open-webui.png
+        href: http://100.93.105.37:3080
+        description: Czat z lokalnymi modelami
+        siteMonitor: http://192.168.254.11:3080/health

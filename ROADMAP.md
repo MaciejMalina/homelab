@@ -18,7 +18,6 @@ Plan rozwoju homelaba. Każda pozycja ma kryterium „gotowe” sprawdzalne na d
 - Pasek LED z czujnikiem zmierzchu.
 - Mocniejsze GPU i więcej lokalnego AI (rozpoznawanie mowy, większy model).
 - Sprzętowe transkodowanie w Jellyfinie.
-- Home Assistant — do decyzji (dziś automatyką zajmują się panel i ESPHome).
 - Automatyczny start serwera po zaniku zasilania.
 - Przegląd sekretów i uprawnień kont serwisowych.
 
@@ -29,3 +28,4 @@ Plan rozwoju homelaba. Każda pozycja ma kryterium „gotowe” sprawdzalne na d
 - Synteza mowy (Piper TTS) — zastąpiona mową panelu.
 - Przypinanie wersji obrazów — zastąpione cotygodniowymi aktualizacjami z automatycznym rollbackiem.
 - Osobny kontener wake word — usunięty.
+- Home Assistant — niepotrzebny: wszystko jest w panelu na telefonie i na Homepage, automatyką zajmują się panel i ESPHome.

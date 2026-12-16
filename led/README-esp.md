@@ -168,7 +168,7 @@ Pasek podłączony do sieci przestaje być tylko lampką. Kilka pomysłów, któ
 kosztują jedną linijkę `curl` w skryptach, które i tak już masz:
 
 ```bash
-# w backup-malinka.sh, w gałęzi błędu — pasek na czerwono
+# w jarvis-server-backup-agent.sh, w gałęzi błędu — pasek na czerwono
 curl -s -m 3 -X POST -H 'Content-Type: application/json' \
   -d '{"on":true,"bri":180,"seg":[{"col":[[255,0,0]]}]}' http://$WLED/json/state
 
@@ -181,7 +181,7 @@ curl -s -m 3 -X POST -H 'Content-Type: application/json' -d '{"ps":1}' http://$W
 ```
 
 Gdzie to wpiąć:
-- **backup**: `powiadom() ... err` w `backup-malinka.sh` → czerwony
+- **backup**: `powiadom ... err` w `jarvis-server-backup-agent.sh` → czerwony
 - **Uptime Kuma**: notyfikacja typu Webhook → n8n → WLED
 - **bot Discord**: `/led on|off|kolor <hex>` obok istniejącego `/power`
 - **agent n8n**: nowe narzędzie `set_light` (patrz `n8n-narzedzie-set-light.md`)
