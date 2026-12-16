@@ -29,7 +29,7 @@
 5. Przejrzyj folder Spam w macmalonet783 — stary workflow wrzucał tam maile uznane przez AI za SPAM.
 ```
 
-- **Glances:** jeśli brief pokaże „Glances dyski: 404”, masz Glances 3. W obu węzłach Glances zmień `/api/4/` na `/api/3/`.
+- **Glances:** obraz jest przypięty do 4.x (`serwer/live/monitoring/docker-compose.yml`). Glances 5 usunął `/api/4/` i zwraca dane opakowane w `data`, więc brief pokazuje wtedy „Glances dyski: 404” — przed aktualizacją trzeba przerobić „Złóż brief”, panel (`zrodla.py`) i widgety Homepage.
 - **Google Cloud → OAuth consent screen → Publishing status: In production.** W trybie „Testing” Google unieważnia token po 7 dniach i trigger Gmaila po cichu przestaje działać.
 
 ## 2. Paperless — pola dla przypomnień
