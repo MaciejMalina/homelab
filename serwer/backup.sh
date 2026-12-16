@@ -102,6 +102,10 @@ exec 9>/run/jarvis-backup.lock
 flock -n 9 || { echo "Inny backup już trwa — kończę."; exit 0; }
 trap sprzataj EXIT INT TERM
 
+# (2026-12-16) fstab ma nofail: bez dysku /mnt/telemetry kopia poszlaby na dysk systemowy, a lustro
+# (rsync --delete) skasowaloby historie na RAID — wtedy nic nie zapisujemy
+mountpoint -q /mnt/telemetry || { log "BLAD /mnt/telemetry niezamontowany — przerywam bez zapisu"; exit 1; }
+
 umask 077
 mkdir -p "$DEST/db" "$STAGING_PI"
 chmod 700 "$BACKUP_ROOT"
