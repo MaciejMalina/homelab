@@ -71,7 +71,6 @@ Jeśli trzeci test **nie** zostanie odrzucony — zatrzymaj się i popraw `autho
 
 ```bash
 sudo install -m 0750 backup-malinka.sh       /opt/jarvis/scripts/backup-malinka.sh
-sudo install -m 0750 jarvis-prune-backups.sh /opt/jarvis/scripts/jarvis-prune-backups.sh
 sudo install -m 0640 backup-malinka.env      /etc/jarvis/backup-malinka.env
 sudo nano /etc/jarvis/backup-malinka.env     # wpisz PI_HOST i DISCORD_WEBHOOK
 ```
@@ -139,23 +138,4 @@ Odtworzenie obrazu:
 ```bash
 zstd -dc /mnt/data/backups/malinka/images/malinka-2026-08-30.img.zst \
   | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
-```
-
----
-
-## Krok 7 — czyszczenie retencji dla POZOSTAŁYCH backupów
-
-`backup-malinka.sh` czyści tylko swoje kopie. Reszta (dumpy Postgresa, archiwa
-Nextcloud itd.) idzie osobnym skryptem — najpierw na próbę:
-
-```bash
-sudo /opt/jarvis/scripts/jarvis-prune-backups.sh              # pokazuje, co skasuje
-sudo nano /opt/jarvis/scripts/jarvis-prune-backups.sh         # dopisz swoje katalogi do CELE=()
-sudo /opt/jarvis/scripts/jarvis-prune-backups.sh --wykonaj    # dopiero gdy lista wygląda dobrze
-```
-
-Potem do crona roota na serwerze:
-
-```cron
-30 4 * * * /opt/jarvis/scripts/jarvis-prune-backups.sh --wykonaj >> /var/log/jarvis-prune.log 2>&1
 ```
