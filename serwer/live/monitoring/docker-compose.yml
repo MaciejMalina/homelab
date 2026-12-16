@@ -2,7 +2,8 @@ version: '3.8'
 
 services:
   glances:
-    image: nicolargo/glances:ubuntu-latest-full
+    # przypiete do 4.x: Glances 5 usunal API /api/4, z ktorego czytaja brief n8n, panel i Homepage
+    image: nicolargo/glances:ubuntu-4.5.10-full
     container_name: monitoring_glances
     restart: unless-stopped
     ports:
