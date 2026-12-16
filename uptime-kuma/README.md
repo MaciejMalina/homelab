@@ -27,12 +27,10 @@ Dostęp: `https://malinka.<twój-tailnet>.ts.net:10000`
 
 ## Co monitorować w pierwszej kolejności
 
-- **Push monitor** dla `backup-malinka.sh` (serwer) i `nightly-backup.sh`
-  (malinka) — Kuma daje unikalny URL, dopisz na końcu skryptu `curl -fsS -m
-  10 "<push-url>" >/dev/null 2>&1 || true` (dokładnie ten sam wzorzec co już
-  istniejący `hc()`/`HEALTHCHECK_URL` w `backup-malinka.sh` — to jest ta sama
-  idea, healthchecks.io, tylko self-hosted). To wychwytuje przypadek, którego
-  same powiadomienia Discord nie widzą: skrypt, który w ogóle nie wystartował
+- **Push monitor** dla backupu (`serwer/jarvis-server-backup-agent.sh`) i `nightly-backup.sh`
+  (malinka) — Kuma daje unikalny URL, który trafia do `KUMA_PUSH_SERVER_URL`
+  w `/etc/jarvis/backup-malinka.env`. To wychwytuje przypadek, którego same
+  powiadomienia Discord nie widzą: skrypt, który w ogóle nie wystartował
   (np. bo padł WoL albo cron).
 - **HTTP(s) monitor** dla: AdGuard Home, NPM, Homepage, n8n, Ollama — cokolwiek
   ma UI/API na porcie.
