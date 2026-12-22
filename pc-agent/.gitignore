@@ -2,5 +2,6 @@ bin/
 obj/
 agent.json
 agent.log
+wezel-stan.json
 *.user
 .vs/

@@ -22,6 +22,8 @@ public sealed class Konfiguracja
     public string DiscordClientId { get; set; } = "";
     public string DiscordClientSecret { get; set; } = "";
     public string DiscordRedirect { get; set; } = "http://localhost";
+    /// <summary>Konfiguracja agenta węzła GPU (stany gra/praca/wolny, usypianie, llama-server).</summary>
+    public KonfiguracjaWezla Wezel { get; set; } = new();
 
     public static string Katalog => AppContext.BaseDirectory;
     static string Plik => Path.Combine(Katalog, "agent.json");
@@ -39,6 +41,8 @@ public sealed class Konfiguracja
         {
             k = new Konfiguracja();
         }
+        k.Wezel ??= new KonfiguracjaWezla();
+        k.Wezel.UzupelnijDomyslne();
         if (string.IsNullOrWhiteSpace(k.Token))
         {
             k.Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();

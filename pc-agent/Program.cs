@@ -20,9 +20,11 @@ builder.Services.AddSingleton(new Sprzet(cfg.PingHost));
 builder.Services.AddSingleton(new DiscordRpc(cfg));
 builder.Services.AddSingleton(new Procesy());
 builder.Services.AddSingleton(new PowiadomieniaClaude());
+builder.Services.AddSingleton(new WezelUsluga(cfg.Wezel));
 
 var app = builder.Build();
 app.Services.GetRequiredService<DiscordRpc>().Start();
+app.Services.GetRequiredService<WezelUsluga>().Start();
 
 // ------------------------------------------------------------------ bramka: IP + token
 app.Use(async (ctx, next) =>
@@ -62,7 +64,7 @@ app.Use(async (ctx, next) =>
 });
 
 // ------------------------------------------------------------------ odczyt
-app.MapGet("/api/health", () => Results.Json(new { ok = true, nazwa = cfg.Nazwa, wersja = "1.2" }));
+app.MapGet("/api/health", () => Results.Json(new { ok = true, nazwa = cfg.Nazwa, wersja = "1.3" }));
 
 app.MapGet("/api/stan", (Sprzet s) =>
 {
@@ -133,6 +135,11 @@ app.MapGet("/api/procesy", (Procesy p) => Results.Json(p.Lista()));
 app.MapGet("/api/claude/powiadomienia", (PowiadomieniaClaude p) => Results.Json(p.Lista()));
 app.MapPost("/api/procesy/zakoncz", (ZadanieZakonczenia z, Procesy p) => Results.Json(new { ok = true, msg = p.Zakoncz(z.Nazwa, z.Pid) }));
 
+// węzeł GPU: stany gra/praca/wolny, tryb gry, przejęcie sesji po WoL, usypianie
+app.MapGet("/api/wezel", (WezelUsluga w) => Results.Json(w.Stan()));
+app.MapPost("/api/wezel/tryb", (ZadanieTrybuWezla z, WezelUsluga w) => Results.Json(new { ok = true, stan = w.UstawTryb(z.TrybGry, z.Wlaczony) }));
+app.MapPost("/api/wezel/obudzil", (ZadanieObudzenia z, WezelUsluga w) => Results.Json(new { ok = true, stan = w.Obudzil(z.Zrodlo) }));
+
 app.Run();
 
 record ZadanieGlosnosci(int Wartosc);
@@ -140,3 +147,5 @@ record ZadanieWyciszenia(bool? Wyciszony);
 record ZadanieWyjscia(string Id);
 record ZadanieAplikacji(uint Pid, int? Glosnosc, bool? Wyciszona);
 record ZadanieZakonczenia(string Nazwa, int? Pid);
+record ZadanieTrybuWezla(bool? TrybGry, bool? Wlaczony);
+record ZadanieObudzenia(string? Zrodlo);
