@@ -79,7 +79,8 @@ public sealed class Sprzet : IDisposable
                         if (gpu == null || hw.HardwareType != HardwareType.GpuIntel) gpu = nowa;
                         break;
 
-                    case HardwareType.Memory:
+                    // "Virtual Memory" to RAM + plik stronicowania - dawało np. 37 GB przy 32 GB w komputerze
+                    case HardwareType.Memory when !hw.Name.Contains("Virtual", StringComparison.OrdinalIgnoreCase):
                         ramUzyte ??= Wartosc(czujniki, SensorType.Data, "Memory Used");
                         ramWolne ??= Wartosc(czujniki, SensorType.Data, "Memory Available");
                         break;
