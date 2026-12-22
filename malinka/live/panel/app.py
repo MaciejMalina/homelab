@@ -1198,11 +1198,14 @@ def _dobranoc_wykonaj(ident):
         except Exception as e:  # noqa: BLE001
             wyniki.append(f"{g}: {e}")
     cache.drop("dash-gniazda")
-    # 3) komputery — wyłączenie (agent: shutdown /s /t 5); wyłączony agent = komputer już śpi/jest wyłączony
+    # 3) komputery — te z PC_USYPIAJ usypiamy (węzeł GPU: po starcie z wyłączenia agent czekałby na logowanie),
+    #    reszta: wyłączenie (agent: shutdown /s /t 5); brak odpowiedzi agenta = komputer już śpi/jest wyłączony
+    usypiaj = [x.strip() for x in E("PC_USYPIAJ", "gaming").split(",")]
     for pc in Z.lista_pc():
+        akcja, opis = ("uspij", "usypiam") if pc["id"] in usypiaj else ("wylacz", "wyłączam")
         try:
-            Z.agent(pc, "/api/zasilanie/wylacz", method="POST", body={}, timeout=4)
-            wyniki.append(f"{pc['nazwa']}: wyłączam")
+            Z.agent(pc, f"/api/zasilanie/{akcja}", method="POST", body={}, timeout=4)
+            wyniki.append(f"{pc['nazwa']}: {opis}")
         except Exception:  # noqa: BLE001
             wyniki.append(f"{pc['nazwa']}: nie odpowiada (pewnie już wyłączony)")
     cache.drop("pc", "dash-pcs")
@@ -1224,7 +1227,7 @@ def _dobranoc_wykonaj(ident):
 def dobranoc_start():
     ident = os.urandom(6).hex()
     plan = _plan_na_jutro()
-    koniec = "Wyłączam stanowisko, komputery i serwer za 15 sekund. Powiedz anuluj albo dotknij ekranu, żeby przerwać."
+    koniec = "Za 15 sekund wyłączam stanowisko i serwer, a komputery usypiam lub wyłączam. Powiedz anuluj albo dotknij ekranu, żeby przerwać."
     odp = "Dobranoc. " + (plan + " " if plan else "") + koniec
     mow = _do_mowy(odp, BRIEF_ZNAKI)
     # odliczanie liczy się od końca czytania (~13 znaków/s), bo w trakcie mowy mikrofon nie słucha „anuluj”
