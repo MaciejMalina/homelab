@@ -1164,6 +1164,63 @@ def kalendarz_usun(eid):
     _g(_g_kal(GCAL_ZAPIS) + "/events/" + eid, method="DELETE")
 
 
+def kalendarz_sync(zrodlo, od, do, wydarzenia):
+    """Wydarzenia innej usługi (YTFactory: terminy publikacji) w kalendarzu GCAL_ZAPIS (2026-12-09).
+    Dodaje, przesuwa, poprawia i usuwa tylko własne wydarzenia tej usługi: oznaczone
+    extendedProperties.private {zrodlo, klucz}. Poza oknem od..do i poza tym oznaczeniem niczego nie rusza.
+    wydarzenia: [{klucz, tytul, start: "RRRR-MM-DDTGG:MM" (czas lokalny), minuty, opis}]"""
+    if not gcal_aktywny():
+        raise RuntimeError("kalendarz Google nieskonfigurowany (brak data/google-sa.json)")
+    if not re.fullmatch(r"[a-z0-9-]{2,40}", zrodlo or ""):
+        raise ValueError("zrodlo: małe litery, cyfry i myślnik")
+    sciezka = _g_kal(GCAL_ZAPIS) + "/events"
+    obecne, nadmiar, strona = {}, [], None
+    while True:
+        p = {"timeMin": od.isoformat(), "timeMax": do.isoformat(), "singleEvents": "true", "maxResults": 250,
+             "privateExtendedProperty": f"zrodlo={zrodlo}"}
+        if strona:
+            p["pageToken"] = strona
+        d = _g(sciezka, params=p) or {}
+        for e in d.get("items", []):
+            if e.get("status") == "cancelled":
+                continue
+            k = ((e.get("extendedProperties") or {}).get("private") or {}).get("klucz")
+            (nadmiar if k in obecne else []).append(e)
+            obecne.setdefault(k, e)
+        strona = d.get("nextPageToken")
+        if not strona:
+            break
+
+    def czas(e, pole):
+        v = (e.get(pole) or {}).get("dateTime")
+        return datetime.fromisoformat(v).astimezone(TZ).replace(tzinfo=None) if v else None
+
+    licz = {"dodane": 0, "zmienione": 0, "usuniete": 0, "bez_zmian": 0}
+    chciane = set()
+    for w in wydarzenia:
+        k = w["klucz"]
+        chciane.add(k)
+        st = datetime.fromisoformat(w["start"][:16])
+        kon = st + timedelta(minutes=int(w.get("minuty") or 15))
+        tresc = {"summary": str(w["tytul"])[:250], "description": str(w.get("opis") or "")[:8000],
+                 "start": {"dateTime": st.isoformat(timespec="seconds"), "timeZone": "Europe/Warsaw"},
+                 "end": {"dateTime": kon.isoformat(timespec="seconds"), "timeZone": "Europe/Warsaw"}}
+        e = obecne.get(k)
+        if e is None:
+            _g(sciezka, method="POST", body={**tresc, "extendedProperties": {"private": {"zrodlo": zrodlo, "klucz": k}}})
+            licz["dodane"] += 1
+        elif ((e.get("summary") or "") != tresc["summary"] or (e.get("description") or "") != tresc["description"]
+              or czas(e, "start") != st or czas(e, "end") != kon):
+            _g(sciezka + "/" + urllib.parse.quote(e["id"], safe=""), method="PATCH", body=tresc)
+            licz["zmienione"] += 1
+        else:
+            licz["bez_zmian"] += 1
+    for e in nadmiar + [e for k, e in obecne.items() if k not in chciane]:
+        _g(sciezka + "/" + urllib.parse.quote(e["id"], safe=""), method="DELETE")
+        licz["usuniete"] += 1
+    return licz
+
+
 def _ics_utc(iso):
     return datetime.fromisoformat(iso).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 

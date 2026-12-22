@@ -305,16 +305,6 @@ if [ -n "$BOT" ]; then
 fi
 
 # =============================================================================
-hdr "9. Warstwa głosowa / wakeword / TTS (roadmapa #8)"
-# =============================================================================
-for svc in wakeword jarvis-wakeword porcupine openwakeword piper rhasspy wyoming; do
-  S=$(run systemctl is-active "$svc" 2>/dev/null)
-  [ "$S" != "inactive" ] && [ -n "$S" ] && [ "$S" != "unknown" ] && kv "systemd:$svc" "$S"
-done
-dq ps --format '{{.Names}}' | grep -qiE 'piper|tts' && chk OK VOICE-TTS "Kontener TTS/Piper obecny" || chk INFO VOICE-TTS "Bez Pipera — świadomie: mowę daje panel (jarvis_panel)"
-dq ps --format '{{.Names}}' | grep -qiE 'wakeword|wyoming|openwake' && chk OK VOICE-WW "Wakeword w kontenerze" || chk INFO VOICE-WW "Wakeword prawdopodobnie jako proces/systemd — sprawdź wyżej"
-
-# =============================================================================
 hdr "10. Monitoring (audyt P3 / roadmapa #5)"
 # =============================================================================
 dq ps --format '{{.Names}}' | grep -qi uptime && chk OK P3-KUMA "Uptime Kuma działa" || chk FAIL P3-KUMA "Brak Uptime Kuma — nikt nie pilnuje bota (audyt P3)"

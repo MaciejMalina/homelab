@@ -667,6 +667,8 @@ def brief_tekst():
            f"{DNI_TYG[n.weekday()]} {n.day} {MIESIACE[n.month - 1]}."]
     for fn in (_pogoda_zdanie, _brief_kalendarz, _brief_przypomnienia, _brief_poczta, _brief_paczki, _brief_media,
                _brief_trening, _brief_uslugi, _brief_siec, _brief_claude):
+        if fn is _brief_siec and not SIEC_ALERT:
+            continue
         try:
             z = fn()
             if z:
@@ -1419,6 +1421,9 @@ def nowosci_przy_siadaniu():
 SIEC_CO_S = int(E("SIEC_CO_S", "300"))
 SIEC_CISZA_OD, SIEC_CISZA_DO = int(E("SIEC_CISZA_OD", "23")), int(E("SIEC_CISZA_DO", "7"))
 SIEC_ONLINE_S = 15 * 60   # widziane w ostatnich 3 skanach = „w sieci”
+# SIEC_ALERT=0: panel dalej skanuje i pamięta urządzenia (zakładka Sieć), ale nie alarmuje (Discord, baner, głos, brief) —
+# od 2026-12-21 alerty o nowych urządzeniach robi NetAlertX (malinka, /opt/jarvis/netalertx).
+SIEC_ALERT = (E("SIEC_ALERT", "1") or "1").strip().lower() not in ("0", "false", "off", "nie")
 _siec_lock = threading.Lock()
 
 
@@ -1490,9 +1495,9 @@ def _siec_krok():
         print(f"sieć: pierwsze uruchomienie — {len(widziane)} {_odmiana(len(widziane), 'urządzenie', 'urządzenia', 'urządzeń')} w sieci zapamiętane jako znane", flush=True)
     if nowe_wpisy:
         print("sieć: nowe " + ", ".join(f"{m} {u.get('ip')}" for m, u in nowe_wpisy) + (" (cisza — rano)" if cisza else ""), flush=True)
-        if not cisza:
+        if not cisza and SIEC_ALERT:
             _siec_powiadom(nowe_wpisy)
-    if rano:
+    if rano and SIEC_ALERT:
         _siec_powiadom(rano, rano=True)
 
 
@@ -3720,6 +3725,12 @@ class H(BaseHTTPRequestHandler):
             swieze = teraz() - (d.get("ts") or 0) < 90
             return self.odpowiedz(200, {"ok": True, "msg": "Limity odświeżone" if swieze else
                                         (d.get("blad") or "Odświeżane najwyżej raz na minutę")})
+        if sc == "/api/kalendarz/sync":   # YTFactory (worker na serwerze): terminy publikacji → własny kalendarz Google
+            od = Z.datetime.fromisoformat(str(b.get("od") or ""))
+            do = Z.datetime.fromisoformat(str(b.get("do") or ""))
+            licz = Z.kalendarz_sync(str(b.get("zrodlo") or ""), od, do, b.get("wydarzenia") or [])
+            cache.drop("kalendarz")
+            return self.odpowiedz(200, {"ok": True, **licz})
         if sc == "/api/kalendarz":
             data = str(b.get("data") or "")
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data):

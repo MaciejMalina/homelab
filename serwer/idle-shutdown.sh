@@ -53,6 +53,11 @@ aktywny() { echo "$(date '+%F %T') $1" > "$STAMP"; powod "$1"; exit 0; }
 
 # --- 1) Aktywnosc "na zywo" --------------------------------------------------
 [ -f "$LOCK" ]       && aktywny "trwajace zadanie ($LOCK)"
+# (YTFactory, 2026-11) locki per zadanie w /run/jarvis-locks/*.lock. Liczy sie tylko lock
+# odswiezony w ostatnich 15 min (worker robi heartbeat co minute) — lock osierocony po
+# awarii kontenera nie trzyma serwera w nieskonczonosc. Wspolny $LOCK zostaje dla backup.sh.
+JLOCK=$(find /run/jarvis-locks -maxdepth 1 -name '*.lock' -mmin -15 -printf '%f\n' 2>/dev/null | head -1)
+[ -n "$JLOCK" ]      && aktywny "trwajace zadanie (/run/jarvis-locks/$JLOCK)"
 who | grep -q .      && aktywny "sesja logowania"
 ss -tnH state established '( sport = :22 )' 2>/dev/null | grep -q . && aktywny "polaczenie SSH"
 

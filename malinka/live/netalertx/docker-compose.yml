@@ -1,0 +1,17 @@
+services:
+  netalertx:
+    container_name: netalertx
+    image: ghcr.io/netalertx/netalertx:latest
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_add: [NET_ADMIN, NET_RAW]
+    volumes:
+      - ./data:/data
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      - PORT=20211
+      - TZ=Europe/Warsaw
+      - 'APP_CONF_OVERRIDE={"SCAN_SUBNETS":"[''192.0.2.0/24 --interface=eth0'']"}'
+    tmpfs:
+      - /tmp

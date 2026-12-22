@@ -6,6 +6,12 @@ services:
       - "3010:3000"
     volumes:
       - ./prisma:/app/prisma
+      - ./uploads:/app/uploads
     environment:
       - DATABASE_URL=file:/app/prisma/database.sqlite
+      - OLLAMA_HOST=${OLLAMA_HOST:-http://serwer:11434}
+      - OLLAMA_MODEL=qwen3.5:4b
+      ###- OLLAMA_MODEL=qwen3.5:4b
+      - OLLAMA_TIMEOUT_MS=1200000
+      - OLLAMA_IMAGE_MAX_DIMENSION=1024
     restart: unless-stopped
