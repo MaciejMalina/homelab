@@ -32,6 +32,9 @@ public sealed class Sygnaly
     };
 
     readonly KonfiguracjaWezla cfg;
+    // Zaraz po starcie (logowanie) Windows przez kilka sekund zgłasza QUNS_BUSY mimo braku gry
+    readonly long startMs = Environment.TickCount64;
+    const long RozruchMs = 60_000;
     readonly HashSet<int> ignorowaneAppId;
     readonly HashSet<string> ignorowaneFoldery;
     readonly HashSet<string> procesyGier;
@@ -305,13 +308,13 @@ public sealed class Sygnaly
     }
 
     // ------------------------------------------------------------------ 3. SHQueryUserNotificationState
-    static string? OdczytajStanPowiadomien()
+    string? OdczytajStanPowiadomien()
     {
         var hr = SHQueryUserNotificationState(out var stan);
         if (hr != 0) throw new InvalidOperationException($"SHQueryUserNotificationState zwrócił 0x{hr:X8}");
         return stan switch
         {
-            QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY => "pełny ekran (zajęty)",
+            QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY => Environment.TickCount64 - startMs < RozruchMs ? null : "pełny ekran (zajęty)",
             QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN => "pełny ekran",
             QUERY_USER_NOTIFICATION_STATE.QUNS_PRESENTATION_MODE => "tryb prezentacji",
             _ => null,
