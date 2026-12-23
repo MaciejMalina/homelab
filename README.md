@@ -26,6 +26,8 @@ działa, i jest kopią tego, co faktycznie chodzi na moich maszynach (bez sekret
   WebView. Ma zakładki: dzień i kalendarz, komputery, muzykę i Discorda, limity Claude, media, serwery, sieć,
   trening i światło. Do tego: komendy głosowe rozpoznawane lokalnie (bez AI), budzik, minutniki,
   wykrywanie obecności kamerą i reguły „gdy → wtedy” z kreatorem i trybem „na sucho”.
+- **PC gamingowy jako węzeł GPU** ([`gaming-node`](gaming-node/docs/specyfikacja.md), w budowie): budzony przez WoL,
+  liczy zadania tylko wtedy, gdy nikt na nim nie gra ani nie pracuje.
 - **Agent na PC** (`pc-agent`, C#/.NET) podaje panelowi temperatury, procesy, multimedia, mikser i stan
   Discorda oraz wykonuje polecenia (blokada, uśpienie, wyłączenie).
 - **n8n** na serwerze składa poranny raport (kalendarz z pogodą w miejscu wydarzenia, zadania, faktury z
