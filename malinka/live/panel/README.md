@@ -2,7 +2,7 @@
 
 ```
 telefon (appka JARVIS Panel = WebView, ekran główny, poziomo)
-   │  http://192.0.2.10:8084        strumień SSE /api/stream (ekran, alerty, Discord — od razu) · zakładka co 2–60 s /api/tab/<nazwa> · co 60 s /api/heartbeat
+   │  http://<PI_IP>:8084               strumień SSE /api/stream (ekran, alerty, Discord — od razu) · zakładka co 2–60 s /api/tab/<nazwa> · co 60 s /api/heartbeat
    │                                    (gdy strumień milczy: zapasowe odpytywanie /api/screen co 3 s)
    ▼
 malinka: jarvis_panel (ten folder, network_mode: host, port 8084)
@@ -19,7 +19,7 @@ malinka: jarvis_panel (ten folder, network_mode: host, port 8084)
    └─ Światło    WLED na płytce ESP8266 (gdy wgrasz firmware)
 ```
 
-**Serwer pytamy wyłącznie po LAN-ie (192.0.2.11).** `idle-shutdown.sh` ignoruje ruch z 192.0.2.10,
+**Serwer pytamy wyłącznie po LAN-ie (<SERVER_IP>).** `idle-shutdown.sh` ignoruje ruch z `<PI_IP>`,
 więc panel nie trzyma serwera przy życiu. Gdy serwer śpi, Media/Glances pokazują „Obudź”, a Dzień — ostatni zapisany
 kalendarz i faktury (`data/pamiec.json`).
 
@@ -59,7 +59,7 @@ wykrywa po braku `ping` przez 45 s.
 ## 1. Malinka
 
 ```bash
-scp -r malinka/live/panel macmal@malinka:~/          # z PC, folder home/jarvis
+scp -r malinka/live/panel <user>@malinka:~/          # z PC, folder home/jarvis
 # na malince:
 cd ~/panel
 ss -tlnp | grep 8084                                 # ma być pusto
@@ -78,7 +78,7 @@ Trener: nowy plik `src/app/api/panel/route.ts` → `cd ~/trener && docker compos
 ## 2. Agent na Windowsie (gaming PC + laptop)
 
 `pc-agent/README.md`: `dotnet publish -c Release` na laptopie, potem `install.ps1` na każdym komputerze.
-Token z instalatora → `AGENT_TOKEN` w `.env` panelu; `PCS=gaming|http://192.0.2.73:8765|<MAC>;laptop|http://<IP Tailscale laptopa>:8765|`.
+Token z instalatora → `AGENT_TOKEN` w `.env` panelu; `PCS=gaming|http://<PC_IP>:8765|<MAC>;laptop|http://<IP Tailscale laptopa>:8765|`.
 W Discordzie ustaw skróty: Przełącz wyciszenie = `Ctrl+Shift+Alt+F9`, Przełącz ogłuszenie = `Ctrl+Shift+Alt+F11`.
 
 ## 3. Bot Discord
@@ -97,7 +97,9 @@ Z `PANEL_TOKEN` dodaj `-H 'X-Panel-Token: …'`.
 ## 5. Appka (`android/`)
 
 Czysty Java + WebView. APK buduje GitHub Actions (`.github/workflows/panel-apk.yml`, sekrety `PANEL_KEYSTORE_B64` /
-`PANEL_KEYSTORE_PASS` z `home/panel-podpis/`) albo Android Studio. Na telefonie: zainstaluj, ustaw jako **ekran główny → Zawsze**,
+`PANEL_KEYSTORE_PASS` z `home/panel-podpis/` oraz opcjonalnie `PANEL_DEFAULT_URL`) albo Android Studio — lokalnie
+domyślny adres panelu ustawia się w `android/local.properties` (skopiuj z `android/local.properties.example`, poza gitem).
+Na telefonie: zainstaluj, ustaw jako **ekran główny → Zawsze**,
 blokada ekranu **Brak**. Ustawienia appki: przytrzymaj 3 s lewy górny róg.
 
 ## 6. Root (Magisk na MIUI) i bateria — Redmi Note 9 Pro **M2003J6B2G** (joyeuse)

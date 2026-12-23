@@ -11,8 +11,8 @@ public sealed class Konfiguracja
     public string Nazwa { get; set; } = Environment.MachineName;
     public int Port { get; set; } = 8765;
     public string Token { get; set; } = "";
-    /// <summary>Kto może pytać agenta: malinka w LAN i w tailnecie + localhost do testów.</summary>
-    public List<string> DozwoloneIp { get; set; } = new() { "192.0.2.10", "198.51.100.10", "127.0.0.1", "::1" };
+    /// <summary>Kto może pytać agenta: domyślnie tylko localhost; adresy malinki dopisuje install.ps1 (-PanelIp).</summary>
+    public List<string> DozwoloneIp { get; set; } = new() { "127.0.0.1", "::1" };
     /// <summary>Skróty ustawione w Discordzie: Ustawienia → Skróty klawiszowe → Przełącz wyciszenie / Przełącz ogłuszenie.</summary>
     public string DiscordMikrofon { get; set; } = "Ctrl+Shift+Alt+F9";
     public string DiscordSluchawki { get; set; } = "Ctrl+Shift+Alt+F11";

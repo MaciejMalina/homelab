@@ -224,12 +224,14 @@ class InMemoryWebDAV:
 class TestNotatkiTool(unittest.TestCase):
     def _make_tools(
         self,
+        url: str = "http://192.0.2.10:8081",
         user: str = "maciej",
         password: str = "super-tajne-haslo-app",
         folder: str = "Notatki-AI",
         max_read_chars: int = 12000,
     ) -> Tools:
         tools = Tools()
+        tools.valves.nextcloud_url = url
         tools.valves.nextcloud_user = user
         tools.valves.nextcloud_app_password = password
         tools.valves.folder = folder
@@ -237,7 +239,13 @@ class TestNotatkiTool(unittest.TestCase):
         return tools
 
     def test_tools_interface_and_valves(self) -> None:
-        tools = Tools()
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SERVER_TS_IP", None)
+            tools = Tools()
+            self.assertEqual(tools.valves.nextcloud_url, "")
+        with patch.dict(os.environ, {"SERVER_TS_IP": "100.64.0.10"}, clear=False):
+            tools = Tools()
+            self.assertEqual(tools.valves.nextcloud_url, "http://100.64.0.10:8081")
         public_methods = sorted(
             name
             for name, _ in inspect.getmembers(tools, predicate=inspect.ismethod)
@@ -247,7 +255,6 @@ class TestNotatkiTool(unittest.TestCase):
             public_methods,
             ["append_note", "create_note", "list_notes", "read_note"],
         )
-        self.assertEqual(tools.valves.nextcloud_url, "http://198.51.100.11:8081")
         self.assertEqual(tools.valves.nextcloud_user, "")
         self.assertEqual(tools.valves.nextcloud_app_password, "")
         self.assertEqual(tools.valves.folder, "Notatki-AI")

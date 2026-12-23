@@ -16,7 +16,7 @@
 #  sprawdź przez `tailscale serve status` (Trot ma 8443, Kuma 10000).
 #
 #  Uruchomienie:
-#     mkdir -p /home/macmal/homeassistant/config
+#     mkdir -p ~/homeassistant/config
 #     cd ~/homeassistant && docker compose up -d
 #     sprawdź `ss -tlnp | grep 8123` PRZED startem, na wypadek kolizji portu
 # =============================================================================
@@ -28,6 +28,6 @@ services:
     ports:
       - "8123:8123"
     volumes:
-      - /home/macmal/homeassistant/config:/config
+      - ./config:/config
     environment:
       - TZ=Europe/Warsaw

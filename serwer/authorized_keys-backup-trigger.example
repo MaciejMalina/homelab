@@ -5,7 +5,7 @@
 #  klucza publicznego wygenerowanego na MALINCE poleceniem:
 #
 #     ssh-keygen -t ed25519 -N '' -C 'jarvis-server-backup-trigger malinka->serwer' \
-#                -f /home/macmal/.ssh/jarvis-server-backup-trigger
+#                -f ~/.ssh/jarvis-server-backup-trigger
 #
 #  Uprawnienia po wklejeniu:
 #     sudo chown -R bkptrigger:bkptrigger /home/bkptrigger/.ssh

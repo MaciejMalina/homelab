@@ -220,7 +220,7 @@ if (!blad('Glances temperatury', sen)) {
 }
 
 // ---------- Paperless (pola własne) ----------
-const PAPERLESS_URL = 'http://198.51.100.11:8010';    // ten sam adres co w węzłach „Paperless …”
+const PAPERLESS_URL = 'http://SERVER_TS_IP:8010';    // ten sam adres co w węzłach „Paperless …”
 const POLA = { termin: 'Termin płatności', zaplacone: 'Zapłacone', gwarancja: 'Gwarancja do', wazne: 'Ważne do', kwota: 'Kwota' };
 const DNI_PLATNOSC = 7, DNI_KONIEC = 30;
 const doZaplaty = [], konczySie = [];

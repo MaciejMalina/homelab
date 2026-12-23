@@ -1,0 +1,2 @@
+# Skopiuj do local.properties (poza gitem) i wpisz adres panelu na malince.
+panel.defaultUrl=http://192.0.2.10:8084/

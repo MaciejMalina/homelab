@@ -28,11 +28,19 @@ STAMP=/run/jarvis-last-activity             # /run = tmpfs, znika przy kazdym st
 #  2375 docker-socket-proxy (Uptime Kuma), 8000 sterowanie gluetun,
 #  8888/8388 proxy gluetun (wylaczone), 32551 port torrentow, 61208 Glances (widget Homepage)
 IGNORE_PORTS="2375 8000 8888 8388 32551 61208"
+# shellcheck disable=SC1091
+[ -r /etc/jarvis.env ] && . /etc/jarvis.env
+
 # Zrodla, ktore nie sa uzytkownikiem: sieci Dockera (np. Sonarr -> Jackett, n8n -> Ollama)
-# oraz LAN-owy adres malinki 192.0.2.10 (od 2026-10-27, wczesniej 192.0.2.169) — tedy chodzi monitoring Uptime Kumy.
-# NPM na malince laczy sie przez Tailscale (198.51.100.10), wiec ruch uzytkownika dalej sie liczy.
+# oraz LAN-owy adres malinki ($PI_IP z /etc/jarvis.env) — tedy chodzi monitoring Uptime Kumy.
+# NPM na malince laczy sie przez Tailscale (<PI_TS_IP>), wiec ruch uzytkownika dalej sie liczy.
 # 127.x CELOWO liczymy — tak wchodzi ruch z `tailscale serve` na serwerze.
-IGNORE_SRC_REGEX='^(172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.254\.10$)'
+if [ -n "${PI_IP:-}" ]; then
+  PI_IP_ESC=${PI_IP//./\\.}
+  IGNORE_SRC_REGEX="^(172\.(1[6-9]|2[0-9]|3[01])\.|${PI_IP_ESC}\$)"
+else
+  IGNORE_SRC_REGEX='^172\.(1[6-9]|2[0-9]|3[01])\.'
+fi
 
 GLUETUN=gluetun
 DL_MIN_KB=10240                             # >10 MB pobrane przez VPN w minute (~170 KB/s) = pobieranie (2026-10-28: 512 KB lapalo ruch zwrotny przy samym seedowaniu ~800 KB/s)

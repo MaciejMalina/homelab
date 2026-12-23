@@ -16,8 +16,8 @@
 #  przy każdym starcie i wchodzi w crash loop bez zapisu.
 #
 #  Instalacja:
-#     scp -r docker-socket-proxy macmal@serwer:/tmp/
-#     ssh macmal@serwer
+#     scp -r docker-socket-proxy <user>@serwer:/tmp/
+#     ssh <user>@serwer
 #     sudo mkdir -p /opt/jarvis/docker-socket-proxy
 #     sudo cp /tmp/docker-socket-proxy/docker-compose.yml /opt/jarvis/docker-socket-proxy/
 #     cd /opt/jarvis/docker-socket-proxy && sudo docker compose up -d
@@ -25,7 +25,7 @@
 #  Potem w Kumie (na malince): Settings -> Docker Hosts -> Add Docker Host:
 #     Przyjazna nazwa: serwer
 #     Typ połączenia: TCP
-#     Demon Dockera: tcp://198.51.100.11:2375
+#     Demon Dockera: tcp://<SERVER_TS_IP>:2375
 #
 #  UWAGA: serwer jest efemeryczny (usypiany/budzony WoL) — kontenery na nim
 #  będą regularnie znikać z Kumy jako "down" bez żadnej awarii. Wyłącz
@@ -44,6 +44,6 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     ports:
-      - "198.51.100.11:2375:2375"
+      - "${SERVER_TS_IP:?brak SERVER_TS_IP w .env}:2375:2375"
     security_opt:
       - no-new-privileges:true

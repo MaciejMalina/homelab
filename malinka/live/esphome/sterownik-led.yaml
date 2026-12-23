@@ -15,10 +15,10 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   manual_ip:
-    static_ip: 192.0.2.42
-    gateway: 192.0.2.1
+    static_ip: !secret sterownik_led_ip
+    gateway: !secret lan_gateway
     subnet: 255.255.255.0
-    dns1: 192.0.2.1
+    dns1: !secret lan_dns
   ap:
     ssid: "sterownik-led Fallback"
     password: !secret ap_password

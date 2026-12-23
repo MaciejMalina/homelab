@@ -3,7 +3,12 @@
 *.dec.yaml
 *.dec.env
 .env
+*.env
 *.env.local
+!.env.example
+!*.env.example
+malinka/live/esphome/secrets.yaml
+local.properties
 
 __pycache__/
 *.pyc

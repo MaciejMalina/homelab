@@ -1,7 +1,7 @@
 # JARVIS — szybka lista TO DO (malinka), kafelek na Homepage + źródło zadań do porannego briefu i /zadanie na Discordzie.
 # Dostęp tylko w tailnecie:  sudo tailscale serve --bg --https=8445 http://localhost:8083
-#   -> https://malinka.example.ts.net:8445  (iframe na Homepage)
-#   -> http://198.51.100.10:8083/api/todos   (n8n na serwerze, bot na malince: http://127.0.0.1:8083)
+#   -> https://<PI_HOST>:8445  (iframe na Homepage)
+#   -> http://<PI_TS_IP>:8083/api/todos   (n8n na serwerze, bot na malince: http://127.0.0.1:8083)
 # Dane w ./data/todo.json — łapie je codzienny backup /home o 7:30.
 services:
   todo:

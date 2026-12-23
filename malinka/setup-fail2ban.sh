@@ -8,7 +8,7 @@
 #    - Włącza jail 'sshd' (obronna warstwa nawet przy kluczach-only —
 #      chroni przed skanowaniem/ewentualnym driftem konfiguracji sshd).
 #    - Dodaje jail 'jarvis-npm': skanuje logi Nginx Proxy Managera
-#      (/home/macmal/npm/data/logs/*.log) pod kątem powtarzających się
+#      (/home/<user>/npm/data/logs/*.log) pod kątem powtarzających się
 #      401/403 i banuje źródłowe IP. To chroni panel admina NPM (port 81)
 #      i każdą aplikację za nim, która sygnalizuje błąd logowania kodem
 #      401/403 w odpowiedzi.
@@ -36,13 +36,17 @@ if [ "$(id -u)" -ne 0 ]; then
   echo "Uruchom przez sudo." >&2; exit 1
 fi
 
-NPM_LOG_DIR=/home/macmal/npm/data/logs
+# shellcheck disable=SC1091
+[ -r /etc/jarvis.env ] && . /etc/jarvis.env
+USER_NAME="${PI_USER:-${SUDO_USER:-}}"
+USER_HOME=$([ -n "$USER_NAME" ] && getent passwd "$USER_NAME" | cut -d: -f6 || echo "$HOME")
+NPM_LOG_DIR="${NPM_LOG_DIR:-$USER_HOME/npm/data/logs}"
 
 echo "== Sprawdzam czy katalog logów NPM istnieje =="
 if [ ! -d "$NPM_LOG_DIR" ]; then
   echo "STOP — nie widzę $NPM_LOG_DIR. Sprawdź ścieżkę w npm/docker-compose.yml" >&2
   echo "(wolumen './data:/data' jest względny do katalogu, z którego NPM jest" >&2
-  echo "odpalany przez 'docker compose up' — zwykle /home/macmal/npm/data)." >&2
+  echo "odpalany przez 'docker compose up' — zwykle ~/npm/data)." >&2
   exit 1
 fi
 echo "  OK: $NPM_LOG_DIR"

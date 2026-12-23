@@ -1,13 +1,13 @@
 # ESPHome - przedluzacze i sterownik LED
 
-Konfiguracje urzadzen ESPHome (ESP-12F / ESP8266) przy biurku. Hasla w `secrets.yaml` - NIE w repo
-(lokalnie: `%USERPROFILE%\.jarvis-esp\secrets.yaml`, klucze: wifi_ssid, wifi_password, ap_password, ota_password, web_password).
+Konfiguracje urzadzen ESPHome (ESP-12F / ESP8266) przy biurku. Hasla i adresy IP w `secrets.yaml` - NIE w repo
+(wzor w `secrets.yaml.example`, lokalnie np. `%USERPROFILE%\.jarvis-esp\secrets.yaml`).
 
-| Plik | Urzadzenie | IP | Przekazniki |
+| Plik | Urzadzenie | IP (w secrets.yaml) | Przekazniki |
 |---|---|---|---|
-| przedluzacz-1.yaml | przedluzacz 1 | 192.0.2.40 | GPIO12 = Monitor, GPIO13 = Drukarka |
-| przedluzacz-2.yaml | przedluzacz 2 | 192.0.2.41 | GPIO12 = Para A, GPIO13 = Para B |
-| sterownik-led.yaml | sterownik RGBW (etap testowy) | 192.0.2.42 | kanaly do ustalenia |
+| przedluzacz-1.yaml | przedluzacz 1 | `przedluzacz_1_ip` | GPIO12 = Monitor, GPIO13 = Drukarka |
+| przedluzacz-2.yaml | przedluzacz 2 | `przedluzacz_2_ip` | GPIO12 = Para A, GPIO13 = Para B |
+| sterownik-led.yaml | sterownik RGBW (etap testowy) | `sterownik_led_ip` | kanaly do ustalenia |
 
 Aktualizacja przez Wi-Fi: `esphome run --device <IP> <plik>.yaml`.
 Pierwsze wgranie kablem: zlacze UART plytki 1=VCC 3,3 V, 2=GND, 3=RX, 4=TX; GPIO0 do GND przy starcie (pola FLASH

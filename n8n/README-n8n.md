@@ -8,6 +8,8 @@
 
 ## 1. Serwer — n8n
 
+Pliki `*.json` i `zloz-brief.js` używają w URL-ach placeholderów `SERVER_TS_IP` i `PI_TS_IP` — po imporcie (albo przed nim) podmień je na prawdziwe adresy Tailscale serwera i malinki.
+
 ```text
 1. Stary workflow „Przypomnienia” → Deactivate (ma ten sam path /reminders)
 2. Import from file: serwer-poranny-brief.json
@@ -16,10 +18,10 @@
    - Paperless pola + Paperless dokumenty: nowy credential „Header Auth”
        Name:  Authorization
        Value: Token <token z Paperless: profil → „Mój profil” → Token API>
-     Paperless: http://198.51.100.11:8010 (w obu węzłach
+     Paperless: http://<SERVER_TS_IP>:8010 (w obu węzłach
      i w stałej PAPERLESS_URL w węźle „Złóż brief”)
    - Publish
-   - test (z malinki):  curl -X POST http://198.51.100.11:5678/webhook/reminders
+   - test (z malinki):  curl -X POST http://<SERVER_TS_IP>:5678/webhook/reminders
 3. Gmail (oba konta): utwórz etykietę  AI/Spam?
    maciejmalina19: utwórz też  BIZNES, OSOBISTE, NEWSLETTER
    (nazwy muszą się zgadzać ze stałą NAZWY w węzłach „Przypisz – …”)
@@ -52,7 +54,7 @@ Na każdym koncie Google: włącz weryfikację dwuetapową i wygeneruj **hasło 
 
 ```bash
 # Windows, w folderze home\jarvis
-scp -r malinka/mail-notifier macmal@malinka:~/
+scp -r malinka/mail-notifier <user>@malinka:~/
 
 # malinka
 cd ~/mail-notifier
@@ -92,7 +94,7 @@ Panel na malince geokoduje pole „Miejsce” wydarzeń z Nextclouda i daje prog
 W workflow „poranny brief” (ręcznie w edytorze n8n):
 
 1. Dodaj węzeł **HTTP Request** o nazwie dokładnie **`Pogoda wydarzeń`**:
-   - Method `GET`, URL `http://198.51.100.10:8084/api/kalendarz/pogoda`, Response Format: JSON
+   - Method `GET`, URL `http://<PI_TS_IP>:8084/api/kalendarz/pogoda`, Response Format: JSON
    - Settings → **On Error: Continue** (gdy panel nie odpowie, brief pójdzie bez pogody)
 2. Wepnij go w łańcuch między **Kalendarz** a **Zadania**: `Kalendarz → Pogoda wydarzeń → Zadania`.
 3. W węźle **Złóż brief** podmień cały kod na aktualny `n8n/zloz-brief.js`.
@@ -106,7 +108,7 @@ Panel na malince czyta i zapisuje Kalendarz Google (konto serwisowe, klucz w `~/
 i wystawia gotowy eksport ICS (wydarzenia z kalendarza macmalonet783 + „Święta w Polsce”, cykliczne już rozwinięte).
 W workflow „poranny brief” w węźle **Kalendarz** (HTTP Request) zmień tylko:
 
-- URL: `http://198.51.100.10:8084/api/kalendarz/ics`
+- URL: `http://<PI_TS_IP>:8084/api/kalendarz/ics`
 - Authentication: **None** (zamiast Basic Auth do Nextclouda)
 - Response Format zostaje **Text**, kod „Złóż brief” bez zmian.
 

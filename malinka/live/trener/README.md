@@ -7,7 +7,7 @@ biegi z planu wysyłane z powrotem na zegarek.
 Cele (edytowalne w Ustawieniach): półmaraton w jak najlepszym czasie + ogólna tężyzna — podciąganie i siłowanie na rękę,
 nogi pod bieganie, FBW. Każda siłownia w planie = ok. 30 min bieżni, potem trening siłowy.
 
-- Adres: `https://malinka.example.ts.net:8444` (tylko tailnet), kontener `jarvis_trener`, port hosta **8082**
+- Adres: `https://<PI_HOST>:8444` (tylko tailnet), kontener `jarvis_trener`, port hosta **8082**
 - Stos: Next.js 15 (standalone) + Prisma 6 (klient bez silnika Rust, sterownik better-sqlite3) + SQLite w `./data`
 - Harmonogram w procesie appki: synchronizacja co 20 min, plan na kolejny tydzień w niedzielę o 19:00 (zmiana w Ustawieniach)
 - Powiadomienia: webhook Discorda JARVIS-a; poranny brief n8n pobiera `GET /api/brief`
@@ -31,9 +31,9 @@ nogi pod bieganie, FBW. Każda siłownia w planie = ok. 30 min bieżni, potem tr
 
 ```bash
 # z Windowsa, w katalogu repo jarvis-infra
-scp -r malinka/live/trener macmal@malinka:~/
+scp -r malinka/live/trener <user>@malinka:~/
 
-ssh macmal@malinka
+ssh <user>@malinka
 cd ~/trener
 cp .env.example .env && nano .env      # INTERVALS_*, ANTHROPIC_API_KEY, DISCORD_WEBHOOK
 mkdir -p data
@@ -43,13 +43,13 @@ sudo tailscale serve --bg --https=8444 http://localhost:8082
 curl -s http://localhost:8082/api/health
 ```
 
-Na telefonie: otwórz adres w Chrome → menu ⋮ → **Dodaj do ekranu głównego** (instaluje się jak aplikacja).
+Na telefonie: otwórz adres w Chrome → menu ⋮ → **Dodaj do ekranu głównego** (instaluje się jak aplikacja) albo zbuduj APK z `android/` — adres hosta podaj w `android/local.properties` (kopia z `android/local.properties.example`, poza gitem) lub w sekretach `TRENER_HOST` / `TRENER_URL` w GitHub Actions.
 
 ## Aktualizacja
 
 ```bash
-scp -r malinka/live/trener macmal@malinka:~/     # .env i data/ na malince zostają nietknięte
-ssh macmal@malinka 'cd ~/trener && docker compose up -d --build'
+scp -r malinka/live/trener <user>@malinka:~/     # .env i data/ na malince zostają nietknięte
+ssh <user>@malinka 'cd ~/trener && docker compose up -d --build'
 ```
 
 Schemat bazy dopasowuje się sam przy starcie (`prisma db push`), dane zostają.

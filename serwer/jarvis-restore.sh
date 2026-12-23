@@ -10,7 +10,7 @@
 #  Przed uruchomieniem:
 #   - ten sam system co w backupie (serwer: Debian, malinka: Raspberry Pi OS,
 #     ta sama wersja — patrz "### os" w <node>-meta.txt),
-#   - przy instalacji utworzony user 'macmal' (UID 1000), sieć działa,
+#   - przy instalacji utworzony główny user (UID 1000), sieć działa,
 #   - serwer: podłączone dyski RAID1 (md0) i /mnt/telemetry,
 #   - katalog backupu skopiowany na maszynę (malinka: scp z serwera).
 #
@@ -162,7 +162,7 @@ step "8. Kontenery (docker compose up)"
 if [ "$NODE" = serwer ]; then
   mapfile -t FILES < <(awk '/^### compose-files/{f=1;next} /^### /{f=0} f' "$META" | grep -v '^$')
 else
-  mapfile -t FILES < <(find /home/macmal /opt -maxdepth 3 -name 'docker-compose.y*ml' 2>/dev/null \
+  mapfile -t FILES < <(find /home/* /opt -maxdepth 3 -name 'docker-compose.y*ml' 2>/dev/null \
                        | grep -v '/node_modules/' | sort | awk '/adguardhome/{print; next} {r=r $0 "\n"} END{printf "%s", r}')
 fi
 # projekty swiadomie wylaczone (znacznik .jarvis-disabled w katalogu) pomijamy
@@ -187,7 +187,7 @@ if [ "${#WARN[@]}" -gt 0 ]; then printf 'Ostrzeżenia:\n'; printf -- '- %s\n' "$
 cat <<TXT
 
 Do zrobienia ręcznie:
- - hasła nie są w backupie: 'passwd macmal' (logowanie SSH kluczem działa od razu)
+ - hasła nie są w backupie: 'passwd <user>' (logowanie SSH kluczem działa od razu)
  - sieć (stały IP/rezerwacja DHCP) — stary config do podejrzenia w $STAGE/etc
    (NetworkManager/, network/, dhcpcd.conf)
  - 'docker ps' — czy wszystko wstało; 'tailscale status' — czy node jest zalogowany

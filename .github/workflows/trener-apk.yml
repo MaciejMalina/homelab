@@ -43,7 +43,15 @@ jobs:
             echo "Podpis: klucz debug (każda wersja wymaga odinstalowania poprzedniej)"
           fi
 
+      - name: Adres z sekretów GitHuba (bez niego APK byłby zepsuty)
+        env:
+          TRENER_HOST: ${{ secrets.TRENER_HOST }}
+        run: test -n "$TRENER_HOST" || { echo "Dodaj sekret TRENER_HOST (Settings, Secrets and variables, Actions)"; exit 1; }
+
       - name: Build
+        env:
+          TRENER_HOST: ${{ secrets.TRENER_HOST }}
+          TRENER_URL: ${{ secrets.TRENER_URL }}
         run: |
           gradle --no-daemon -p malinka/live/trener/android assembleDebug
           cp malinka/live/trener/android/app/build/outputs/apk/debug/app-debug.apk jarvis-trener.apk

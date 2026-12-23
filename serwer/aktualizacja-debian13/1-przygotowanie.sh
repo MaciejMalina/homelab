@@ -3,7 +3,10 @@
 # Bezpieczne do ponownego uruchomienia. Instrukcja: Claude Docs „Serwer JARVIS: aktualizacja Debian 12 → 13”.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Uruchom przez sudo"; exit 1; }
-DOM=$(getent passwd "${SUDO_USER:-macmal}" | cut -d: -f6)
+# shellcheck disable=SC1091
+[ -r /etc/jarvis.env ] && . /etc/jarvis.env
+USR="${SUDO_USER:-${PI_USER:-root}}"
+DOM=$(getent passwd "$USR" | cut -d: -f6)
 krok() { echo; echo "=== $* ==="; }
 
 krok "1. Blokada usypiania i automatycznych aktualizacji"
@@ -34,7 +37,7 @@ findmnt --verify && echo "OK: fstab poprawny"
 krok "5. Stan przed aktualizacją"
 dpkg --get-selections > "$DOM/pakiety-debian12.txt"
 docker ps --format '{{.Names}}' | sort > "$DOM/kontenery-przed.txt"
-chown "${SUDO_USER:-macmal}:" "$DOM/pakiety-debian12.txt" "$DOM/kontenery-przed.txt"
+chown "$USR:" "$DOM/pakiety-debian12.txt" "$DOM/kontenery-przed.txt"
 echo "OK: kontenerów działa $(wc -l < "$DOM/kontenery-przed.txt") (zapisane w ~/kontenery-przed.txt)"
 cat /proc/mdstat | grep -A1 '^md0'
 echo; echo "GOTOWE. Następnie: obraz dysku Clonezillą (sekcja w instrukcji), potem 2-aktualizacja.sh."

@@ -6,7 +6,7 @@ services:
     # (SERVFAIL dla api.open-meteo.com, 2026-10-27). Dlatego DNS = AdGuard na malince.
     # (2026-11-22) Tylko AdGuard: zapasowy 1.1.1.1 zwraca publiczne IP domeny, które z LAN-u nie odpowiada (brak NAT loopback).
     dns:
-      - 192.0.2.10
+      - ${PI_IP:?brak PI_IP w .env}
     restart: unless-stopped
     ports:
       - "3000:3000"
@@ -15,6 +15,6 @@ services:
     environment:
       - HOMEPAGE_ALLOWED_HOSTS=${HOMEPAGE_ALLOWED_HOSTS}   # z .env obok (adresy + domena, poza repo)
     volumes:
-      - /home/macmal/homepage/config:/app/config
-      - /home/macmal/homepage/config/images:/app/public/custom
+      - ./config:/app/config
+      - ./config/images:/app/public/custom
       - /var/run/docker.sock:/var/run/docker.sock:ro

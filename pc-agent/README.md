@@ -14,12 +14,12 @@ dotnet publish -c Release
 Instalacja na każdym komputerze: skopiuj `JarvisAgent.exe` + `install.ps1` do jednego folderu i jako administrator:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Nazwa gaming            # gaming PC
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Nazwa laptop -Token <ten sam>   # laptop
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Nazwa gaming -PanelIp <PI_IP>,<PI_TS_IP>                  # gaming PC
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Nazwa laptop -Token <ten sam> -PanelIp <PI_IP>,<PI_TS_IP> # laptop
 ```
 
 Skrypt kopiuje agenta do `C:\JarvisAgent`, tworzy `agent.json` z tokenem, otwiera port 8765 w zaporze
-**tylko dla malinki** (192.0.2.10 i 198.51.100.10) i dodaje zadanie „JARVIS Agent” w Harmonogramie
+**tylko dla malinki** (`<PI_IP>` i `<PI_TS_IP>` podanych w `-PanelIp`) i dodaje zadanie „JARVIS Agent” w Harmonogramie
 (start po zalogowaniu, najwyższe uprawnienia — czujniki CPU wymagają admina).
 
 API (nagłówek `X-Agent-Token`):

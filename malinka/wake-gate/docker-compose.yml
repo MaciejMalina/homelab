@@ -23,8 +23,8 @@ services:
     ports:
       - "8098:8098"
     environment:
-      - SERVER_IP=192.0.2.11
-      - SERVER_MAC=AA:BB:CC:DD:EE:FF
+      - SERVER_IP=${SERVER_IP:?brak SERVER_IP w .env}
+      - SERVER_MAC=${SERVER_MAC:?brak SERVER_MAC w .env}
       - CHECK_PORT=8096
       - TARGET_URL=https://serwer.CHANGE-ME.ts.net:8096
       - WOL_COOLDOWN_SECONDS=30

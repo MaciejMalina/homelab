@@ -2,13 +2,14 @@
 # 1) Zbuduj na laptopie:   dotnet publish -c Release
 # 2) Skopiuj JarvisAgent.exe + ten skrypt na docelowy komputer (do jednego folderu)
 # 3) PowerShell JAKO ADMINISTRATOR, w tym folderze:
-#      powershell -ExecutionPolicy Bypass -File .\install.ps1 -Nazwa gaming
+#      powershell -ExecutionPolicy Bypass -File .\install.ps1 -Nazwa gaming -PanelIp <PI_IP>,<PI_TS_IP>
 #    (na drugim komputerze -Nazwa laptop; ten sam -Token na obu, jeśli chcesz jeden AGENT_TOKEN w panelu)
 param(
     [string]$Nazwa = $env:COMPUTERNAME,
     [string]$Token = "",
     [int]$Port = 8765,
-    [string]$Cel = "C:\JarvisAgent"
+    [string]$Cel = "C:\JarvisAgent",
+    [string[]]$PanelIp = @()
 )
 $ErrorActionPreference = "Stop"
 
@@ -24,30 +25,41 @@ Get-Process JarvisAgent -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 1
 Copy-Item -Force $exe (Join-Path $Cel "JarvisAgent.exe")
 
-# agent.json — tylko przy pierwszej instalacji (aktualizacja exe nie rusza tokena)
+# agent.json — tylko przy pierwszej instalacji (aktualizacja exe nie rusza tokena ani dozwoloneIp)
+$PanelIp = @($PanelIp | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim() })
 $cfgPath = Join-Path $Cel "agent.json"
 if (-not (Test-Path $cfgPath)) {
+    if ($PanelIp.Count -eq 0) {
+        throw "Brak $cfgPath — przy pierwszej instalacji podaj adres(y) IP malinki przez -PanelIp (np. -PanelIp 192.0.2.10,100.x.y.z)."
+    }
     if (-not $Token) {
         $b = New-Object byte[] 24
         [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
         $Token = ($b | ForEach-Object { $_.ToString("x2") }) -join ""
     }
+    $dozwolone = @($PanelIp) + @("127.0.0.1", "::1") | Select-Object -Unique
     [ordered]@{
         nazwa            = $Nazwa
         port             = $Port
         token            = $Token
-        dozwoloneIp      = @("192.0.2.10", "198.51.100.10", "127.0.0.1", "::1")
+        dozwoloneIp      = $dozwolone
         discordMikrofon  = "Ctrl+Shift+Alt+F9"
         discordSluchawki = "Ctrl+Shift+Alt+F11"
         pingHost         = "1.1.1.1"
     } | ConvertTo-Json | Set-Content -Encoding UTF8 $cfgPath
 }
-$Token = (Get-Content $cfgPath -Raw | ConvertFrom-Json).token
+$cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+$Token = $cfg.token
 
-# Zapora: port agenta tylko z malinki (LAN + tailnet)
+# Zapora: port agenta tylko z malinki (adresy z -PanelIp albo z dozwoloneIp w agent.json, bez loopbacków)
+$fwIp = if ($PanelIp.Count -gt 0) { $PanelIp } else { @($cfg.dozwoloneIp) }
+$fwIp = @($fwIp | Where-Object { $_ -and $_ -notin @("127.0.0.1", "::1", "localhost") } | Select-Object -Unique)
+if ($fwIp.Count -eq 0) {
+    throw "Brak zdalnych adresów IP dla reguły zapory — podaj -PanelIp albo uzupełnij dozwoloneIp w $cfgPath."
+}
 Remove-NetFirewallRule -DisplayName "JARVIS Agent" -ErrorAction SilentlyContinue
 New-NetFirewallRule -DisplayName "JARVIS Agent" -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port `
-    -RemoteAddress 192.0.2.10, 198.51.100.10 -Profile Any | Out-Null
+    -RemoteAddress $fwIp -Profile Any | Out-Null
 
 # Autostart po zalogowaniu, z najwyższymi uprawnieniami (bez pytania UAC), restart przy awarii
 $uzytkownik = "$env:USERDOMAIN\$env:USERNAME"

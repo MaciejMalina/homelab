@@ -49,7 +49,7 @@ import org.json.JSONObject;
  */
 public class MainActivity extends Activity {
 
-    static final String DOMYSLNY_URL = "http://192.0.2.10:8084/";
+    static final String DOMYSLNY_URL = BuildConfig.DOMYSLNY_URL;
     private static final long PRZYTRZYMAJ_MS = 3000;
     private static final long PONOW_MS = 10_000;
     private static final long PRZELADUJ_CO_MS = 6L * 60 * 60 * 1000; // świeża strona co 6 h

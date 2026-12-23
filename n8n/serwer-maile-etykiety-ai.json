@@ -32,7 +32,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://198.51.100.11:11434/api/chat",
+        "url": "http://SERVER_TS_IP:11434/api/chat",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ model: 'qwen3:4b', stream: false, think: false, keep_alive: '15m', options: { temperature: 0 }, messages: [ { role: 'system', content: \"Jesteś precyzyjnym klasyfikatorem e-maili. Zwróć DOKŁADNIE jedną kategorię (jedno słowo, wielkimi literami), bez wyjaśnień.\\n- SPAM: niechciane reklamy, oszustwa, phishing, podejrzane oferty.\\n- NEWSLETTER: biuletyny, marketing, promocje, automatyczne powiadomienia serwisów.\\n- BIZNES: praca, faktury, klienci, umowy, sprawy zawodowe i urzędowe.\\n- OSOBISTE: znajomi, rodzina, prywatne rozmowy, zaproszenia towarzyskie.\\nPrzykłady:\\n\\\"Wygrałeś iPhone, kliknij\\\" -> SPAM\\n\\\"Twój tygodniowy przegląd\\\" -> NEWSLETTER\\n\\\"Faktura nr 12/2026 do zapłaty\\\" -> BIZNES\\n\\\"Hej, idziemy w sobotę na piwo?\\\" -> OSOBISTE\\nOdpowiedz tylko nazwą kategorii. /no_think\" }, { role: 'user', content: 'Temat: ' + ($json.Subject || $json.subject || '') + '\\nOd: ' + ($json.From || $json.from || '') + '\\nTreść: ' + String($json.snippet || '').slice(0, 1000) } ] }) }}",
@@ -218,7 +218,7 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "http://198.51.100.11:11434/api/chat",
+        "url": "http://SERVER_TS_IP:11434/api/chat",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ model: 'qwen3:4b', stream: false, think: false, keep_alive: '15m', options: { temperature: 0 }, messages: [ { role: 'system', content: \"Jesteś precyzyjnym klasyfikatorem e-maili. Zwróć DOKŁADNIE jedną kategorię (jedno słowo, wielkimi literami), bez wyjaśnień.\\n- SPAM: niechciane reklamy, oszustwa, phishing, podejrzane oferty.\\n- NEWSLETTER: biuletyny, marketing, promocje, automatyczne powiadomienia serwisów.\\n- BIZNES: praca, faktury, klienci, umowy, sprawy zawodowe i urzędowe.\\n- OSOBISTE: znajomi, rodzina, prywatne rozmowy, zaproszenia towarzyskie.\\nPrzykłady:\\n\\\"Wygrałeś iPhone, kliknij\\\" -> SPAM\\n\\\"Twój tygodniowy przegląd\\\" -> NEWSLETTER\\n\\\"Faktura nr 12/2026 do zapłaty\\\" -> BIZNES\\n\\\"Hej, idziemy w sobotę na piwo?\\\" -> OSOBISTE\\nOdpowiedz tylko nazwą kategorii. /no_think\" }, { role: 'user', content: 'Temat: ' + ($json.Subject || $json.subject || '') + '\\nOd: ' + ($json.From || $json.from || '') + '\\nTreść: ' + String($json.snippet || '').slice(0, 1000) } ] }) }}",

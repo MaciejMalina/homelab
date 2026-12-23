@@ -12,6 +12,6 @@ services:
     environment:
       - PORT=20211
       - TZ=Europe/Warsaw
-      - 'APP_CONF_OVERRIDE={"SCAN_SUBNETS":"[''192.0.2.0/24 --interface=eth0'']"}'
+      - 'APP_CONF_OVERRIDE={"SCAN_SUBNETS":"[''${LAN_CIDR:?brak LAN_CIDR w .env} --interface=eth0'']"}'
     tmpfs:
       - /tmp

@@ -1,7 +1,7 @@
 """JARVIS panel — źródła danych dla zakładek (sama biblioteka standardowa).
 
 Wszystko, co stoi na serwerze (media, Glances, Paperless, kalendarz), pytamy po LAN-ie
-(192.0.2.11): idle-shutdown.sh ignoruje połączenia z 192.0.2.10 (malinka), więc
+(<SERVER_IP>): idle-shutdown.sh ignoruje połączenia z <PI_IP> (malinka), więc
 panel nie trzyma serwera przy życiu. Po IP Tailscale pytać NIE wolno — to by go budziło na stałe.
 """
 import base64
@@ -107,7 +107,7 @@ AGENT_TOKEN = E("AGENT_TOKEN", "")
 
 
 def lista_pc():
-    """PCS=gaming|http://192.0.2.73:8765|AA:BB:CC:DD:EE:FF;laptop|http://100.x.y.z:8765|"""
+    """PCS=gaming|http://<PC_IP>:8765|AA:BB:CC:DD:EE:FF;laptop|http://100.x.y.z:8765|"""
     out = []
     for wpis in (E("PCS", "") or "").split(";"):
         cz = [c.strip() for c in wpis.split("|")]
@@ -195,7 +195,7 @@ def discord_zapisz(b):
 
 
 # --------------------------------------------------------------------------- Docker (przez docker-socket-proxy)
-# DOCKER_HOSTS="malinka|http://127.0.0.1:2375|rw;serwer|http://192.0.2.11:2375|ro"
+# DOCKER_HOSTS="malinka|http://127.0.0.1:2375|rw;serwer|http://<SERVER_IP>:2375|ro"
 #   nazwa|adres proxy|rw (wolno restartować) albo ro (tylko lista i logi; domyślnie ro)
 # Nigdy nie montujemy gniazda Dockera do panelu — rozmawiamy tylko z proxy, które przepuszcza wąski zestaw wywołań.
 DOCKER_NIE_RESTARTUJ = {x.strip() for x in E("DOCKER_NIE_RESTARTUJ", "jarvis_panel,jarvis_docker_proxy").split(",") if x.strip()}
@@ -471,7 +471,7 @@ def media():
 
 
 # --------------------------------------------------------------------------- sieć: ZTE MC889A Pro, AdGuard, speedtest
-ZTE_URL, ZTE_PASS = E("ZTE_URL", "https://192.0.2.1").rstrip("/"), E("ZTE_PASS", "")
+ZTE_URL, ZTE_PASS = E("ZTE_URL", "").rstrip("/"), E("ZTE_PASS", "")
 ZTE_POLA = ("network_type,network_provider,signalbar,wan_active_band,nr5g_action_band,wan_ipaddr,"
             "Z5g_rsrp,Z5g_rsrq,Z5g_SINR,nr5g_pci,lte_rsrp,lte_rsrq,lte_snr,lte_rssi,lte_ca_pcell_band,"
             "realtime_rx_thrpt,realtime_tx_thrpt,monthly_rx_bytes,monthly_tx_bytes,realtime_time,"
@@ -505,7 +505,7 @@ def _zte_login():
 
 
 def zte(surowe=False):
-    if not ZTE_PASS:
+    if not ZTE_URL or not ZTE_PASS:
         return {"disabled": True}
     with _zte_lock:
         d = _zte_get(ZTE_POLA)
@@ -570,7 +570,7 @@ def adguard():
 # ZTE (lan_station_list) zna klientów DHCP z MAC-iem, ale nie widzi urządzeń z Wi-Fi za Archerem, więc malinka
 # dodatkowo „puka” w całą podsieć (pakiet UDP wymusza zapytanie ARP) i czyta tablicę ARP jądra. Panel chodzi
 # w network_mode: host, więc /proc/net/arp to tablica malinki. AdGuard nie pomoże: nie ma DHCP ani MAC-ów.
-SIEC_PREFIKS = E("SIEC_PREFIKS", "192.168.254.")
+SIEC_PREFIKS = E("SIEC_PREFIKS", "")
 _MAC_RE = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
 
 
@@ -585,7 +585,7 @@ def mac_prywatny(mac):
 
 
 def zte_urzadzenia():
-    if not ZTE_PASS:
+    if not ZTE_URL or not ZTE_PASS:
         return []
     with _zte_lock:
         if _zte_get("loginfo").get("loginfo") != "ok" and time.time() - _zte["zalogowany"] > 30:
@@ -601,6 +601,8 @@ def zte_urzadzenia():
 
 
 def arp_urzadzenia(czekaj=3.0):
+    if not SIEC_PREFIKS:
+        return []
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.setblocking(False)
@@ -799,7 +801,7 @@ def trening():
 
 
 # --------------------------------------------------------------------------- gniazda (przedłużacze ESPHome, REST web_server)
-# GNIAZDA=monitor|Monitor|http://192.0.2.40|Monitor;drukarka|Drukarka|http://192.0.2.40|Drukarka
+# GNIAZDA=monitor|Monitor|http://<ESP_IP>|Monitor;drukarka|Drukarka|http://<ESP_IP>|Drukarka
 #   id | nazwa w panelu | adres przedłużacza | nazwa przełącznika w ESPHome.  GNIAZDA_HASLO = web_password (login admin)
 GNIAZDA_HASLO = E("GNIAZDA_HASLO", "")
 

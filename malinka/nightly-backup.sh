@@ -23,13 +23,19 @@
 # w Uptime Kumie, np. "Backup: budzenie serwera", bo to inny etap niz
 # istniejace 3 monitory).
 
-SERVER_IP=192.0.2.11
-SERVER_MAC=AA:BB:CC:DD:EE:FF
-SSH_KEY=/home/macmal/.ssh/jarvis-server-backup-trigger    # dedykowany klucz, TYLKO do tego
-SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=10 -i $SSH_KEY"
-REMOTE=bkptrigger@$SERVER_IP
+# shellcheck disable=SC1091
+[ -r /etc/jarvis.env ] && . /etc/jarvis.env
 
 log(){ echo "[$(date '+%F %T')] $*"; }
+
+if [ -z "${SERVER_IP:-}" ] || [ -z "${SERVER_MAC:-}" ]; then
+  log "BLAD: brak SERVER_IP lub SERVER_MAC (uzupelnij /etc/jarvis.env)"
+  exit 1
+fi
+
+SSH_KEY="${SSH_KEY:-$HOME/.ssh/jarvis-server-backup-trigger}"    # dedykowany klucz, TYLKO do tego
+SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=10 -i $SSH_KEY"
+REMOTE=bkptrigger@$SERVER_IP
 
 # --- powiadomienia (ten sam wzorzec co serwer/jarvis-server-backup-agent.sh) --
 CONF_NOTIFY=/etc/jarvis/nightly-backup.env
@@ -65,7 +71,7 @@ kuma_push() { # kuma_push <up|down> <komunikat> — dead man's switch w Uptime K
 # na broadcast ogolny i podsieci, a brak pingu konczy skrypt od razu z alertem.
 wol() {
   wakeonlan "$SERVER_MAC" >/dev/null 2>&1
-  wakeonlan -i 192.0.2.255 "$SERVER_MAC" >/dev/null 2>&1
+  [ -n "${LAN_BROADCAST:-}" ] && wakeonlan -i "$LAN_BROADCAST" "$SERVER_MAC" >/dev/null 2>&1
   command -v etherwake >/dev/null && sudo -n etherwake -b "$SERVER_MAC" 2>/dev/null
   return 0
 }

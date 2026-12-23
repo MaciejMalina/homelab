@@ -2,9 +2,12 @@
 substitutions:
   nazwa: przedluzacz-2
   opis: Przedluzacz 2
-  ip: 192.0.2.41
   para_a: Para A
   para_b: Para B
 
 packages:
   wspolne: !include przedluzacz-wspolne.yaml
+
+wifi:
+  manual_ip:
+    static_ip: !secret przedluzacz_2_ip

@@ -11,36 +11,63 @@ import os, re, shutil, sys, time
 PLIK = os.path.expanduser("~/homepage/config/services.yaml")
 PODGLAD = "--podglad" in sys.argv
 
+
+def _wczytaj_env(sciezka="/etc/jarvis.env"):
+    dane = {}
+    try:
+        with open(sciezka, encoding="utf-8") as f:
+            for linia in f:
+                linia = linia.strip()
+                if not linia or linia.startswith("#") or "=" not in linia:
+                    continue
+                k, v = linia.split("=", 1)
+                dane[k.strip()] = v.strip().strip("'\"")
+    except OSError:
+        pass
+    return dane
+
+
+_ENV = _wczytaj_env()
+_env = lambda k: os.environ.get(k) or _ENV.get(k) or ""
+
+PI_HOST = _env("PI_HOST")
+PI_IP = _env("PI_IP")
+PI_TS_IP = _env("PI_TS_IP")
+SERVER_TS_IP = _env("SERVER_TS_IP")
+brak = [k for k, v in [("PI_HOST", PI_HOST), ("PI_IP", PI_IP), ("SERVER_TS_IP", SERVER_TS_IP)] if not v]
+if brak:
+    sys.exit(f"Brak zmiennych {', '.join(brak)} w środowisku ani w /etc/jarvis.env")
+
 KAFELKI = [  # (grupa, nazwa, linie pod nazwą)
     ("Zadania", "Lista TO DO", [
         "icon: mdi-format-list-checks",
-        "href: https://malinka.example.ts.net:8445",
+        f"href: https://{PI_HOST}:8445",
         "description: Dodawaj tu albo /zadanie na Discordzie",
         "widget:",
         "  type: iframe",
         "  name: jarvis-todo",
-        "  src: https://malinka.example.ts.net:8445",
+        f"  src: https://{PI_HOST}:8445",
         "  classes: h-60 sm:h-60 md:h-60 lg:h-60 xl:h-60 2xl:h-72"]),
     ("Zarządzanie Infrastrukturą", "Vaultwarden", [
         "icon: vaultwarden.png",
-        "href: https://malinka.example.ts.net:10000",
+        f"href: https://{PI_HOST}:10000",
         "description: Hasła (tylko tailnet)"]),
     ("Pliki i Produktywność", "Paperless GPT", [
         "icon: mdi-robot-outline",
-        "href: http://198.51.100.11:8090",
+        f"href: http://{SERVER_TS_IP}:8090",
         "description: AI porządkuje dokumenty (tylko tailnet)"]),
     ("Sztuczna Inteligencja", "Trener", [
         "icon: mdi-dumbbell",
-        "href: https://malinka.example.ts.net:8444",
+        f"href: https://{PI_HOST}:8444",
         "description: Treningi z zegarka, siłownia, plan od AI (tylko tailnet)"]),
     ("Zarządzanie Infrastrukturą", "JARVIS Panel", [
         "icon: mdi-tablet-dashboard",
         "href: http://malinka:8084/",
         "description: Dashboard na starym telefonie (ekran, alerty, kontenery)",
-        "siteMonitor: http://192.0.2.10:8084/api/health",
+        f"siteMonitor: http://{PI_IP}:8084/api/health",
         "widget:",
         "  type: customapi",
-        "  url: http://192.0.2.10:8084/api/screen",
+        f"  url: http://{PI_IP}:8084/api/screen",
         "  refreshInterval: 30000",
         "  mappings:",
         "    - field: mode",
@@ -55,7 +82,9 @@ KAFELKI = [  # (grupa, nazwa, linie pod nazwą)
 ]
 
 # Kafelek jest usuwany, gdy jego nazwa albo którakolwiek linia pasuje do wzorca (wielkość liter bez znaczenia).
-USUN = [r"mountain", r"localhost:8082\b", r"100\.105\.181\.54:8082\b", r"malinka[^\s]*:8082\b", r"api/siec/speedtest"]  # ostatni: kafelek speedtestu, który zastąpił kafelek panelu
+USUN = [r"mountain", r"localhost:8082\b", r"malinka[^\s]*:8082\b", r"api/siec/speedtest"]  # ostatni: kafelek speedtestu, który zastąpił kafelek panelu
+if PI_TS_IP:
+    USUN.append(rf"{re.escape(PI_TS_IP)}:8082\b")
 NOWE_NA_GORZE = {"Zadania"}  # tych grup nie ma u Macieja — zakładamy je jako pierwsze w pliku
 CHRONIONE = {k[1] for k in KAFELKI}  # nowych kafelków nigdy nie usuwamy
 

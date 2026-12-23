@@ -7,6 +7,7 @@ description: Zapisuje, dopisuje, listuje i odczytuje notatki Markdown (.md) w fo
 
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 import unicodedata
@@ -311,11 +312,16 @@ def _parse_propfind_notes(xml_bytes: bytes) -> Tuple[Optional[List[Dict[str, Any
     return notes, None
 
 
+def _default_nextcloud_url() -> str:
+    ip = os.environ.get("SERVER_TS_IP", "").strip()
+    return f"http://{ip}:8081" if ip else ""
+
+
 class Tools:
     class Valves(BaseModel):
         nextcloud_url: str = Field(
-            default="http://198.51.100.11:8081",
-            description="Adres URL serwera Nextcloud (np. http://198.51.100.11:8081).",
+            default_factory=_default_nextcloud_url,
+            description="Adres URL serwera Nextcloud (np. http://<SERVER_TS_IP>:8081).",
         )
         nextcloud_user: str = Field(
             default="",

@@ -1,0 +1,2 @@
+30 7 * * * $HOME/scripts/nightly-backup.sh >> $HOME/backup.log 2>&1
+20 7 * * * /usr/bin/python3 $HOME/vaultwarden/kopia-bazy.py

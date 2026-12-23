@@ -3717,7 +3717,10 @@ class H(BaseHTTPRequestHandler):
         if sc == "/api/siec/speedtest":
             return self.odpowiedz(200, {"ok": True, **Z.speedtest()})
         if sc == "/api/zdrowie/raport":
-            if self.client_address[0] not in ("127.0.0.1", "::1", "192.0.2.10", "192.0.2.11"):
+            dozwolone = {"127.0.0.1", "::1"} | {
+                ip for ip in (os.environ.get("PI_IP", "").strip(), os.environ.get("SERVER_IP", "").strip()) if ip
+            }
+            if self.client_address[0] not in dozwolone:
                 return self.blad(403, "tylko malinka i serwer")
             zdrowie_przyjmij(b)
             return self.odpowiedz(200, {"ok": True})

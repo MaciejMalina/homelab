@@ -1,6 +1,6 @@
 # JARVIS Trener — malinka, w miejscu mountain-trackera (port 8082)
 # Dostęp tylko w tailnecie: sudo tailscale serve --bg --https=8444 http://localhost:8082
-#   -> https://malinka.example.ts.net:8444
+#   -> https://<PI_HOST>:8444
 # Dane (SQLite) w ./data — łapie je codzienny backup /home o 7:30 (kontenery pauzowane, kopia spójna).
 services:
   trener:

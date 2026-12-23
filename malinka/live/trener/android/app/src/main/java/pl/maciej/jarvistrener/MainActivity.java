@@ -22,8 +22,8 @@ import android.webkit.WebViewClient;
  * Most JS "TrenerApp": ekran nie gaśnie w trakcie treningu (Wake Lock API w WebView nie działa).
  */
 public class MainActivity extends Activity {
-    static final String URL = "https://malinka.example.ts.net:8444/";
-    static final String HOST = "malinka.example.ts.net";
+    static final String URL = BuildConfig.TRENER_URL;
+    static final String HOST = BuildConfig.TRENER_HOST;
 
     WebView web;
 

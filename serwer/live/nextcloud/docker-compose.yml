@@ -34,11 +34,11 @@ services:
       - REDIS_HOST=nextcloud-redis
       - NEXTCLOUD_ADMIN_USER=admin
       - NEXTCLOUD_ADMIN_PASSWORD=${MYSQL_ROOT_PASSWORD}
-      - NEXTCLOUD_TRUSTED_DOMAINS=nextcloud.${DOMENA} 198.51.100.11
+      - NEXTCLOUD_TRUSTED_DOMAINS=nextcloud.${DOMENA} ${SERVER_TS_IP:?brak SERVER_TS_IP w .env}
       - OVERWRITEPROTOCOL=https
       - OVERWRITEHOST=nextcloud.${DOMENA}
       - OVERWRITECLIURL=https://nextcloud.${DOMENA}
-      - TRUSTED_PROXIES=198.51.100.10
+      - TRUSTED_PROXIES=${PI_TS_IP:?brak PI_TS_IP w .env}
       - APACHE_DISABLE_REWRITE_IP=1
     volumes:
       - /mnt/data/nextcloud/html:/var/www/html

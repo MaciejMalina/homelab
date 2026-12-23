@@ -1,0 +1,3 @@
+# Skopiuj do local.properties (poza gitem) i wpisz host Tailscale malinki.
+trener.host=malinka.twoj-tailnet.ts.net
+trener.url=https://malinka.twoj-tailnet.ts.net:8444/

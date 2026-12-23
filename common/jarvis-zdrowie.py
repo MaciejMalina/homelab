@@ -19,6 +19,7 @@ Zasady (decyzje 2026-11-20):
     „gospodarz” dostał nowy kontener
   - na serwerze na czas pracy plik /run/jarvis-no-shutdown blokuje idle-shutdown
 """
+import glob
 import json
 import os
 import shutil
@@ -28,15 +29,38 @@ import sys
 import time
 import urllib.request
 
+
+def _wczytaj_env(sciezka="/etc/jarvis.env"):
+    dane = {}
+    try:
+        with open(sciezka, encoding="utf-8") as f:
+            for linia in f:
+                linia = linia.strip()
+                if not linia or linia.startswith("#") or "=" not in linia:
+                    continue
+                k, v = linia.split("=", 1)
+                dane[k.strip()] = v.strip().strip("'\"")
+    except OSError:
+        pass
+    return dane
+
+
+_ENV = _wczytaj_env()
+
+
+def _env(klucz, domyslna=""):
+    return os.environ.get(klucz) or _ENV.get(klucz) or domyslna
+
+
 WYJATKI = {"nextcloud", "nextcloud_db", "nextcloud_redis", "backend_postgres", "backend_qdrant",
            "paperless", "paperless_db", "paperless_broker", "paperless_gpt",
            "adguardhome", "nginx_proxy_manager", "vaultwarden"}
-PANEL = os.environ.get("JARVIS_PANEL", "http://192.0.2.10:8084")
+_PI_IP = _env("PI_IP")
+PANEL = _env("JARVIS_PANEL") or (f"http://{_PI_IP}:8084" if _PI_IP else "")
 CZEKAJ_S = 300
 STABILNY_S = 60
 LOCK = "/run/jarvis-no-shutdown"
 LOG = "/var/log/jarvis-zdrowie.log"
-BACKUP_LOGI = ["/var/log/jarvis-backup.log", "/home/macmal/backup.log"]
 DYSKI = ["/", "/mnt/data"]
 SPRAWDZ = "--sprawdz" in sys.argv
 ROLLBACK_DNI = 14                                   # ile dni trzymać obraz jarvis-rollback/<kontener>:prev
@@ -287,7 +311,7 @@ def zdrowie():
             rc, o, _ = sh("smartctl", "-H", "-d", typ, dev, timeout=60)
             stan = next((l.split(":", 1)[1].strip() for l in o.splitlines() if "overall-health" in l or "Health Status" in l), None)
             z["smart"].append({"dysk": dev, "stan": stan or "brak odczytu"})
-    for plik in BACKUP_LOGI:
+    for plik in ["/var/log/jarvis-backup.log", *sorted(glob.glob("/home/*/backup.log"))]:
         if os.path.exists(plik):
             try:
                 with open(plik, encoding="utf-8", errors="replace") as f:
@@ -332,6 +356,10 @@ def main():
     finally:
         if blokada and os.path.exists(LOCK):
             os.remove(LOCK)
+    if not PANEL:
+        log("koniec, brak JARVIS_PANEL ani PI_IP (uzupełnij /etc/jarvis.env)")
+        print(json.dumps(wynik, ensure_ascii=False, indent=1))
+        return
     try:
         req = urllib.request.Request(f"{PANEL}/api/zdrowie/raport", data=json.dumps(wynik).encode(), method="POST",
                                      headers={"Content-Type": "application/json"})

@@ -58,19 +58,19 @@ SRV_PATHS=(etc root home opt/jarvis usr/local/bin usr/share/keyrings
            var/spool/cron/crontabs var/lib/tailscale)
 SRV_EXCLUDES=(
   --exclude=opt/jarvis/ollama          # 1,6 GB, stara kopia — Ollama czyta z /mnt/data/ollama
-  --exclude=home/macmal/utorent/data   # stary katalog danych sprzed przeniesienia na RAID, nieużywany
+  --exclude='home/*/utorent/data'      # stary katalog danych sprzed przeniesienia na RAID, nieużywany
   --exclude=.cache --exclude=node_modules
   # ZMIANA (2026-10-17): appdata stacku utorent — tylko to, co odtwarza się samo
   # (cache, transkody, logi, okładki, metadane Jellyfina, auto-backupy *arr).
   # Bazy i ustawienia (jellyfin/data/*.db, sonarr.db, radarr.db, config.xml) zostają.
-  --exclude='home/macmal/utorent/appdata/jellyfin/cache'
-  --exclude='home/macmal/utorent/appdata/jellyfin/transcodes'
-  --exclude='home/macmal/utorent/appdata/jellyfin/data/transcodes'
-  --exclude='home/macmal/utorent/appdata/jellyfin/data/metadata'
-  --exclude='home/macmal/utorent/appdata/jellyfin/log'
-  --exclude='home/macmal/utorent/appdata/*/logs'
-  --exclude='home/macmal/utorent/appdata/*/MediaCover'
-  --exclude='home/macmal/utorent/appdata/*/Backups'
+  --exclude='home/*/utorent/appdata/jellyfin/cache'
+  --exclude='home/*/utorent/appdata/jellyfin/transcodes'
+  --exclude='home/*/utorent/appdata/jellyfin/data/transcodes'
+  --exclude='home/*/utorent/appdata/jellyfin/data/metadata'
+  --exclude='home/*/utorent/appdata/jellyfin/log'
+  --exclude='home/*/utorent/appdata/*/logs'
+  --exclude='home/*/utorent/appdata/*/MediaCover'
+  --exclude='home/*/utorent/appdata/*/Backups'
 )
 
 # --- malinka: co ciągniemy (tylko odczyt, rsync --sender przez agenta 'bkp') --
