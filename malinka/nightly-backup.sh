@@ -94,15 +94,19 @@ done
 # workflow (mozliwe 404), a pojedynczy POST z bledem przepadal po cichu.
 # Teraz: do 6 prob co 20 s, kod HTTP w logu, a po porazce alert na Discord.
 log "Wywoluje przypomnienia (n8n webhook /reminders)"
+# ZMIANA (2026-12-23): samo HTTP 200 nie wystarcza - startujace n8n potrafi oddac
+# 200, zanim zarejestruje webhooki (brief przepadl po cichu). Sukces tylko, gdy
+# odpowiedz zawiera "Workflow was started".
 BRIEF_OK=0
 for i in $(seq 1 6); do
-  KOD=$(curl -sS -m 60 -o /dev/null -w '%{http_code}' -X POST "http://$SERVER_IP:5678/webhook/reminders" 2>/dev/null)
-  if [ "$KOD" = "200" ]; then BRIEF_OK=1; log "Brief: HTTP 200 (proba $i)"; break; fi
+  ODP=$(curl -sS -m 60 -w '\n%{http_code}' -X POST "http://$SERVER_IP:5678/webhook/reminders" 2>/dev/null)
+  KOD=${ODP##*$'\n'}
+  if [ "$KOD" = "200" ] && [[ $ODP == *"Workflow was started"* ]]; then BRIEF_OK=1; log "Brief: HTTP 200 (proba $i)"; break; fi
   log "Brief: HTTP ${KOD:-brak} (proba $i/6) - ponawiam za 20 s"
   sleep 20
 done
 [ "$BRIEF_OK" = 1 ] || powiadom "JARVIS: poranny brief NIE WYSTARTOWAL" \
-  "Webhook /reminders w n8n nie odpowiedzial HTTP 200 po 6 probach (ostatni kod: ${KOD:-brak}). Sprawdz, czy workflow 'JARVIS - Poranny brief' jest opublikowany (aktywny)." err
+  "Webhook /reminders w n8n nie potwierdzil startu (HTTP 200 + 'Workflow was started') po 6 probach (ostatni kod: ${KOD:-brak}). Sprawdz, czy workflow 'JARVIS - Poranny brief' jest opublikowany (aktywny)." err
 
 # 3) Czekaj na SSH (agent odpowiada "pong ...")
 for i in $(seq 1 24); do
