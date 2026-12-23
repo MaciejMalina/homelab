@@ -2,40 +2,16 @@ plugins {
     id 'com.android.application'
 }
 
-def localProps = new Properties()
-def localPropsFile = rootProject.file('local.properties')
-if (localPropsFile.exists()) {
-    localPropsFile.withInputStream { localProps.load(it) }
-}
-def trenerHost = (
-    project.findProperty('trener.host')
-    ?: localProps.getProperty('trener.host')
-    ?: System.getenv('TRENER_HOST')
-    ?: 'malinka.twoj-tailnet.ts.net'
-).toString()
-def trenerUrl = (
-    project.findProperty('trener.url')
-    ?: localProps.getProperty('trener.url')
-    ?: System.getenv('TRENER_URL')
-    ?: "https://${trenerHost}:8444/"
-).toString()
-
 android {
     namespace 'pl.maciej.jarvistrener'
     compileSdk 35
-
-    buildFeatures {
-        buildConfig true
-    }
 
     defaultConfig {
         applicationId 'pl.maciej.jarvistrener'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
-        buildConfigField 'String', 'TRENER_HOST', "\"${trenerHost}\""
-        buildConfigField 'String', 'TRENER_URL', "\"${trenerUrl}\""
+        versionCode 2
+        versionName '1.1'
     }
 
     // Stały klucz podpisu (ten sam co panelu, z sekretów GitHuba), żeby nowa wersja instalowała się NA starą.

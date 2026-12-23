@@ -97,9 +97,8 @@ Z `PANEL_TOKEN` dodaj `-H 'X-Panel-Token: …'`.
 ## 5. Appka (`android/`)
 
 Czysty Java + WebView. APK buduje GitHub Actions (`.github/workflows/panel-apk.yml`, sekrety `PANEL_KEYSTORE_B64` /
-`PANEL_KEYSTORE_PASS` z `home/panel-podpis/` oraz opcjonalnie `PANEL_DEFAULT_URL`) albo Android Studio — lokalnie
-domyślny adres panelu ustawia się w `android/local.properties` (skopiuj z `android/local.properties.example`, poza gitem).
-Na telefonie: zainstaluj, ustaw jako **ekran główny → Zawsze**,
+`PANEL_KEYSTORE_PASS` z `home/panel-podpis/`) albo Android Studio. Przy pierwszym uruchomieniu appka poprosi o wpisanie
+adresu panelu i zapisze go w ustawieniach telefonu. Na telefonie: zainstaluj, ustaw jako **ekran główny → Zawsze**,
 blokada ekranu **Brak**. Ustawienia appki: przytrzymaj 3 s lewy górny róg.
 
 ## 6. Root (Magisk na MIUI) i bateria — Redmi Note 9 Pro **M2003J6B2G** (joyeuse)

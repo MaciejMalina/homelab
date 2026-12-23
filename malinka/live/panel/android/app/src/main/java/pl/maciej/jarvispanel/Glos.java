@@ -959,7 +959,9 @@ final class Glos {
     // ------------------------------------------------------------------ HTTP do malinki
     private JSONObject http(String metoda, String sciezka, String cialo) throws IOException, JSONException {
         android.content.SharedPreferences pr = act.getSharedPreferences("panel", Activity.MODE_PRIVATE);
-        URL u = new URL(new URL(pr.getString("url", MainActivity.DOMYSLNY_URL)), sciezka);
+        String bazowy = pr.getString("url", "");
+        if (bazowy == null || bazowy.trim().isEmpty()) throw new IOException("brak zapisanego adresu panelu");
+        URL u = new URL(new URL(bazowy.trim()), sciezka);
         HttpURLConnection c = (HttpURLConnection) u.openConnection();
         try {
             c.setConnectTimeout(5000);

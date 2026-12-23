@@ -43,7 +43,7 @@ sudo tailscale serve --bg --https=8444 http://localhost:8082
 curl -s http://localhost:8082/api/health
 ```
 
-Na telefonie: otwórz adres w Chrome → menu ⋮ → **Dodaj do ekranu głównego** (instaluje się jak aplikacja) albo zbuduj APK z `android/` — adres hosta podaj w `android/local.properties` (kopia z `android/local.properties.example`, poza gitem) lub w sekretach `TRENER_HOST` / `TRENER_URL` w GitHub Actions.
+Na telefonie: otwórz adres w Chrome → menu ⋮ → **Dodaj do ekranu głównego** (instaluje się jak aplikacja) albo zbuduj APK z `android/` — przy pierwszym uruchomieniu appka poprosi o wpisanie adresu serwera i zapisze go w ustawieniach telefonu.
 
 ## Aktualizacja
 

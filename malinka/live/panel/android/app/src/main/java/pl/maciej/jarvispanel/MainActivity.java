@@ -49,7 +49,6 @@ import org.json.JSONObject;
  */
 public class MainActivity extends Activity {
 
-    static final String DOMYSLNY_URL = BuildConfig.DOMYSLNY_URL;
     private static final long PRZYTRZYMAJ_MS = 3000;
     private static final long PONOW_MS = 10_000;
     private static final long PRZELADUJ_CO_MS = 6L * 60 * 60 * 1000; // świeża strona co 6 h
@@ -58,6 +57,7 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private WebView web;
     private SharedPreferences prefs;
+    private AlertDialog oknoUstawien;
     private boolean uspiony = false;
     private boolean naukaTrwa = false;          // „Naucz mój głos”: strona nie może wtedy uśpić ekranu
     private Gesty gesty;
@@ -109,6 +109,8 @@ public class MainActivity extends Activity {
         gesty.ustawWlaczone(prefs.getBoolean("gesty", true));
         glos.ustawWlaczone(prefs.getBoolean("glos", true));
         ustawPodglad(prefs.getBoolean("podglad", false));
+        // pierwszy start bez zapisanego adresu: od razu otwieramy ustawienia zamiast ładować pusty URL
+        if (url().isEmpty()) ustawienia();
     }
 
     /** Nakładka diagnostyczna (twarz, mikrofon, klaśnięcia) w prawym górnym rogu. */
@@ -224,6 +226,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
+        if (oknoUstawien != null && oknoUstawien.isShowing()) oknoUstawien.dismiss();
+        oknoUstawien = null;
         if (gesty != null) gesty.zamknij();
         if (glos != null) glos.zamknij();
         if (web != null) web.destroy();
@@ -277,12 +281,15 @@ public class MainActivity extends Activity {
     }
 
     private String url() {
-        return prefs.getString("url", DOMYSLNY_URL);
+        String u = prefs.getString("url", "");
+        return u == null ? "" : u.trim();
     }
 
     private void zaladuj() {
         h.removeCallbacks(ponow);
-        if (web != null) web.loadUrl(url());
+        String u = url();
+        if (u.isEmpty()) return;
+        if (web != null) web.loadUrl(u);
     }
 
     private void stronaBledu(String opis) {
@@ -382,6 +389,7 @@ public class MainActivity extends Activity {
     }
 
     private void ustawienia() {
+        if (oknoUstawien != null && oknoUstawien.isShowing()) return;
         ustawSen(false);
         int p = (int) (16 * getResources().getDisplayMetrics().density);
         LinearLayout l = new LinearLayout(this);
@@ -392,6 +400,7 @@ public class MainActivity extends Activity {
         t1.setText("Adres panelu");
         EditText poleUrl = new EditText(this);
         poleUrl.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        poleUrl.setHint("http://192.0.2.10:8084/");
         poleUrl.setText(url());
 
         TextView t2 = new TextView(this);
@@ -558,8 +567,9 @@ public class MainActivity extends Activity {
                     String u = poleUrl.getText().toString().trim();
                     if (!u.isEmpty() && !u.matches("^https?://.*")) u = "http://" + u;
                     SharedPreferences.Editor e = prefs.edit()
-                            .putString("url", u.isEmpty() ? DOMYSLNY_URL : u)
                             .putString("token", token.getText().toString().trim());
+                    // puste pole nie nadpisuje działającego adresu
+                    if (!u.isEmpty()) e.putString("url", u);
                     String js = jasnosc.getText().toString().trim();
                     float val = -1f;
                     if (!js.isEmpty()) {
@@ -592,6 +602,7 @@ public class MainActivity extends Activity {
                     if (glos != null) {
                         glos.ustawWlaczone(gl);
                         glos.restartNasluch();   // nowe progi mikrofonu / klaśnięć
+                        if (!u.isEmpty()) glos.synchronizujModelGlosu();
                     }
                     ustawPodglad(podgladPole.isChecked());
                     ustawSen(false);
@@ -601,6 +612,7 @@ public class MainActivity extends Activity {
                         startActivity(new Intent(Settings.ACTION_SETTINGS)))
                 .setNegativeButton("Anuluj", null)
                 .setOnDismissListener(d -> {
+                    if (oknoUstawien == okno[0]) oknoUstawien = null;
                     pelnyEkran();
                     // po „Zapisz” to już nowe wartości; po „Anuluj” wraca głos i tempo sprzed odsłuchiwania
                     if (glos != null) {
@@ -609,6 +621,7 @@ public class MainActivity extends Activity {
                     }
                 })
                 .show();
+        oknoUstawien = okno[0];
     }
 
     // ------------------------------------------------------------------ „Naucz mój głos”

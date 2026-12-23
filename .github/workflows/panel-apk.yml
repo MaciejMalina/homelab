@@ -60,14 +60,7 @@ jobs:
             malinka/live/panel/android/app/src/main/assets/melspectrogram.tflite 1760
           ls -l malinka/live/panel/android/app/src/main/assets
 
-      - name: Adres z sekretów GitHuba (bez niego APK byłby zepsuty)
-        env:
-          PANEL_DEFAULT_URL: ${{ secrets.PANEL_DEFAULT_URL }}
-        run: test -n "$PANEL_DEFAULT_URL" || { echo "Dodaj sekret PANEL_DEFAULT_URL (Settings, Secrets and variables, Actions)"; exit 1; }
-
       - name: Build
-        env:
-          PANEL_DEFAULT_URL: ${{ secrets.PANEL_DEFAULT_URL }}
         run: gradle --no-daemon -p malinka/live/panel/android assembleDebug
 
       - uses: actions/upload-artifact@v4
