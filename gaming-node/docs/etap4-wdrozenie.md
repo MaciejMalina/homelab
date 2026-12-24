@@ -25,8 +25,10 @@ curl -H "$H" http://127.0.0.1:8097/api/zadania/ID/wynik   # wynik
 Transkrypcja przez kolejkę na CPU serwera; Whisper na GPU z zadania harmonogramu na PC; malinka i serwer widzą agenta.
 
 ## Do sprawdzenia (tylko 7:00–23:00)
-- [ ] PC wyłączony, dodane zadanie: budzi się, stan `wolny`, liczy na GPU (sprawdzone 2026-12-24), po 20 min się wyłącza (wtedy przerwało to pojedyncze zdarzenie wejścia, nieznane źródło; do powtórzenia).
-- [ ] Ruch myszą w trakcie liczenia: zadanie wraca do kolejki.
+- [x] PC wyłączony, dodane zadanie: budzi się, stan `wolny`, liczy na GPU, po 20 min się wyłącza (2026-12-24).
+- [x] Ruch myszą w trakcie liczenia: zadanie wraca do kolejki (2026-12-24, ruch symulowany programowo; pojedyncze drgnięcie nie przerywa).
+- [x] Tryb gry w trakcie liczenia: zadanie wraca do kolejki, model staje, proxy od razu odmawia (2026-12-24).
+- [ ] To samo z prawdziwą myszą i prawdziwą grą.
 - [x] Zapytanie do LLM przy wyłączonym PC: po 20 min bezczynności PC się wyłącza (2026-12-24).
 
 ## Uwagi z testów
