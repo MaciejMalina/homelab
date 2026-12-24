@@ -25,6 +25,10 @@ curl -H "$H" http://127.0.0.1:8097/api/zadania/ID/wynik   # wynik
 Transkrypcja przez kolejkę na CPU serwera; Whisper na GPU z zadania harmonogramu na PC; malinka i serwer widzą agenta.
 
 ## Do sprawdzenia (tylko 7:00–23:00)
-- [ ] PC wyłączony, dodane zadanie: budzi się, stan `wolny`, liczy na GPU, po 20 min się wyłącza.
+- [ ] PC wyłączony, dodane zadanie: budzi się, stan `wolny`, liczy na GPU (sprawdzone 2026-12-24), po 20 min się wyłącza (wtedy przerwało to pojedyncze zdarzenie wejścia, nieznane źródło; do powtórzenia).
 - [ ] Ruch myszą w trakcie liczenia: zadanie wraca do kolejki.
-- [ ] Zapytanie do LLM przy wyłączonym PC: po 20 min bezczynności PC się wyłącza.
+- [x] Zapytanie do LLM przy wyłączonym PC: po 20 min bezczynności PC się wyłącza (2026-12-24).
+
+## Uwagi z testów
+- Agent przejmuje sesję węzła dopiero po dwóch wykryciach wejścia w ciągu 60 s (pojedyncze drgnięcie nie liczy się).
+- Otwarte połączenie SSH do PC zeruje odliczanie (tak ma być). Przy testach pytać agenta tylko przez API, nie sprawdzać portu 22.
