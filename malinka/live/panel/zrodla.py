@@ -1339,7 +1339,7 @@ def kalendarz_ics(dni_wstecz=1, dni_naprzod=31):
 def paperless_pobierz():
     if not (PAPERLESS_URL and PAPERLESS_TOKEN):
         return None
-    h = {"Authorization": f"Token {PAPERLESS_TOKEN}"}
+    h = _pl_naglowki()
     pola = {str(p.get("name", "")).lower(): p.get("id")
             for p in (zadanie(f"{PAPERLESS_URL}/api/custom_fields/?page_size=100", headers=h) or {}).get("results", [])}
     termin, zapl, kwota = pola.get("termin płatności"), pola.get("zapłacone"), pola.get("kwota")
@@ -1379,9 +1379,14 @@ NC_PL_STAN = os.path.join(DATA_DIR, "nc_paperless.json")
 _pl_lock = threading.Lock()
 
 
+def _pl_naglowki():
+    # Paperless 3 domyślnie mówi API v10 (inny format /api/tasks/), więc prosimy o v9 (działa też na 2.20)
+    return {"Authorization": f"Token {PAPERLESS_TOKEN}", "Accept": "application/json; version=9"}
+
+
 def _pl(sciezka, method="GET", body=None, timeout=30):
     return zadanie(PAPERLESS_URL + sciezka, method=method, body=body, timeout=timeout,
-                   headers={"Authorization": f"Token {PAPERLESS_TOKEN}"})
+                   headers=_pl_naglowki())
 
 
 def _pl_wszystkie(sciezka):
@@ -1535,7 +1540,7 @@ def nc_do_paperless(limit=None):
                 s["stan"] = "ok" if "duplicate" in tekst.lower() or "duplikat" in tekst.lower() else "blad"
                 if s["stan"] == "ok":
                     wynik["duplikaty"] += 1
-                    m = re.search(r"\(#(\d+)\)", tekst)   # już był w Paperlessie — dopisz mu tag folderu
+                    m = re.search(r"(?:\(|document )#(\d+)", tekst)   # już był w Paperlessie — dopisz mu tag folderu
                     if m:
                         try:
                             _pl("/api/documents/bulk_edit/", method="POST", body={
@@ -1563,7 +1568,7 @@ def nc_do_paperless(limit=None):
                 dane, _ = zadanie(host + href, headers=basic(NC_USER, NC_PASS), surowe=True, timeout=120)
                 body, ct = _multipart([("title", nazwa[:-4][:120]), ("tags", _pl_tag(folder, tagi))], nazwa, dane)
                 task = zadanie(PAPERLESS_URL + "/api/documents/post_document/", method="POST", body=body, timeout=120,
-                               headers={"Authorization": f"Token {PAPERLESS_TOKEN}", "Content-Type": ct})
+                               headers={**_pl_naglowki(), "Content-Type": ct})
                 stan[href] = {"etag": etag, "folder": folder, "stan": "wyslane", "task": str(task).strip('"'), "ts": time.time()}
             except Exception as e:  # noqa: BLE001
                 wynik["bledy"].append(f"{nazwa}: {e}"[:150])
