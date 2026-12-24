@@ -81,6 +81,17 @@ Trener: nowy plik `src/app/api/panel/route.ts` → `cd ~/trener && docker compos
 Token z instalatora → `AGENT_TOKEN` w `.env` panelu; `PCS=gaming|http://<PC_IP>:8765|<MAC>;laptop|http://<IP Tailscale laptopa>:8765|`.
 W Discordzie ustaw skróty: Przełącz wyciszenie = `Ctrl+Shift+Alt+F9`, Przełącz ogłuszenie = `Ctrl+Shift+Alt+F11`.
 
+### Węzeł GPU i kolejka zadań (zakładka Komputer)
+
+Dla wybranego komputera panel pokazuje kartę węzła GPU (stan `gra` / `praca` / `wolny` / `śpi`, powód, czas do uśpienia,
+przełączniki „Tryb gry” i „Węzeł” oraz liczbę zadań czekających i liczonych w kolejce), chroni go przed przypadkowym
+uśpieniem w trakcie gry (potwierdzenie „Trwa gra. Na pewno?” oraz pomijanie w „Dobranoc”):
+
+- `WEZEL_PC=gaming` — id komputera z `PCS`, który pełni rolę węzła GPU (puste wyłącza kartę węzła),
+- `PC_USYPIAJ=gaming` — id komputerów (po przecinku), które „Dobranoc” usypia zamiast wyłączać,
+- `KOLEJKA_URL=http://<SERVER_IP>:8097` — adres kolejki zadań GPU po LAN-ie (puste ukrywa kolejkę; panel nie budzi serwera — gdy śpi, pokazuje „serwer śpi”),
+- `KOLEJKA_TOKEN=` — token `X-Token` dla API kolejki (zostaje wyłącznie po stronie serwera panelu).
+
 ## 3. Bot Discord
 
 `cogs/panel.py` → `~/jarvis-bot/cogs/`, w `main.py`: `await self.load_extension("cogs.panel")`, przebuduj bota.

@@ -22,7 +22,7 @@ API (JSON):
   POST /api/gniazdo/<id>/<on|off|toggle>  para gniazd w przedłużaczu ESPHome (GNIAZDA w .env)
   POST /api/obecnosc                   {"twarz": bool}  <- telefon: ktoś przy biurku (twarz/dłoń w kamerze) -> monitor
                                        pierwsze siadanie danego dnia -> {"brief": {"odp", "mow"}} (strona czyta na głos)
-  POST /api/pc/<id>/<polecenie>        przekazane do agenta C# (audio/…, media/…, zasilanie/…, discord/…, speedtest)
+  POST /api/pc/<id>/<polecenie>        przekazane do agenta C# (audio/…, media/…, zasilanie/…, discord/…, speedtest, wezel/tryb)
   GET  /api/pc/<id>/okladka/<oid>      okładka z agenta
   POST /api/discord                    {"kanaly": [...]}  <- cog panel.py w bocie (tylko z 127.0.0.1)
   POST /api/media/qbit/<hash>/<start|stop>
@@ -1199,9 +1199,15 @@ def _dobranoc_wykonaj(ident):
             wyniki.append(f"{g}: {e}")
     cache.drop("dash-gniazda")
     # 3) komputery — te z PC_USYPIAJ usypiamy (węzeł GPU: po starcie z wyłączenia agent czekałby na logowanie),
-    #    reszta: wyłączenie (agent: shutdown /s /t 5); brak odpowiedzi agenta = komputer już śpi/jest wyłączony
+    #    reszta: wyłączenie (agent: shutdown /s /t 5); brak odpowiedzi agenta = komputer już śpi/jest wyłączony.
+    #    Dla PC węzła przed uśpieniem/wyłączeniem sprawdzamy GET /api/wezel — w trakcie gry pomijamy.
     usypiaj = [x.strip() for x in E("PC_USYPIAJ", "gaming").split(",")]
+    wezel_id = Z.wezel_pc_id()
     for pc in Z.lista_pc():
+        if wezel_id and pc["id"] == wezel_id:
+            if Z.wezel_stan(pc).get("stan") == "gra":
+                wyniki.append(f"{pc['nazwa']}: pominięty (trwa gra)")
+                continue
         akcja, opis = ("uspij", "usypiam") if pc["id"] in usypiaj else ("wylacz", "wyłączam")
         try:
             Z.agent(pc, f"/api/zasilanie/{akcja}", method="POST", body={}, timeout=4)
@@ -1222,6 +1228,7 @@ def _dobranoc_wykonaj(ident):
     ustaw_ekran("sleep")
     print(f"dobranoc: {'; '.join(wyniki)} | kamera bez automatu do {rano:%d.%m %H:%M}", flush=True)
     _reg_zdarzenie("dobranoc")
+    return wyniki
 
 
 def dobranoc_start():
@@ -1300,13 +1307,58 @@ def _procesy():
 
 
 def _tab_pc():
-    """Stan komputerów (cache 2 s) + historia [czas, cpu %, gpu %, cpu °C, gpu °C] do wykresów na zakładce Komputer."""
-    w = cache.get("pc", 2, lambda: Z.pc_stan(("stan", "audio")))
+    """Stan komputerów (cache 2 s, z węzłem GPU dla WEZEL_PC) + historia [czas, cpu %, gpu %, cpu °C, gpu °C]."""
+    w = cache.get("pc", 2, lambda: Z.pc_stan(("stan", "audio"), z_wezlem=True))
     if not w.get("ok"):
         return w
     with _hist_lock:
         pcs = [{**p, "historia": list(_hist.get(p["id"], []))} for p in w["data"]]
     return {**w, "data": pcs}
+
+
+def tab_pc():
+    """Zakładka Komputer: stan PC i kolejka zadań GPU równolegle (śpiący serwer nie spowalnia karty)."""
+    fut_kol = Z.pula.submit(Z.kolejka_stan)
+    pcs = _tab_pc()
+    try:
+        kol = fut_kol.result()
+    except Exception:  # noqa: BLE001
+        kol = {"disabled": False, "spi": True}
+    return {"pcs": pcs, "kolejka": kol}
+
+
+def _wezel_tryb_body(b):
+    if not isinstance(b, dict):
+        raise ValueError("oczekiwano obiektu JSON")
+    nieznane = set(b) - {"trybGry", "wlaczony"}
+    if nieznane:
+        raise ValueError("dozwolone pola: trybGry, wlaczony")
+    dane = {}
+    for pole in ("trybGry", "wlaczony"):
+        if pole in b:
+            if not isinstance(b[pole], bool):
+                raise ValueError(f"{pole}: wymagana wartość logiczna (bool)")
+            dane[pole] = b[pole]
+    if not dane:
+        raise ValueError("podaj trybGry lub wlaczony")
+    return dane
+
+
+def wezel_ustaw_tryb(pc, b):
+    """Przełączniki Tryb gry / Węzeł -> POST /api/wezel/tryb na pc-agencie (tylko dla WEZEL_PC)."""
+    if not Z.wezel_pc_id() or pc["id"] != Z.wezel_pc_id():
+        raise ValueError(f"{pc['nazwa']} nie jest węzłem GPU")
+    dane = _wezel_tryb_body(b)
+    d = Z.agent(pc, "/api/wezel/tryb", method="POST", body=dane, timeout=6)
+    cache.drop("pc")
+    stan = d.get("stan") if isinstance(d, dict) else None
+    czesci = []
+    if "trybGry" in dane:
+        czesci.append(f"Tryb gry: {'włączony' if dane['trybGry'] else 'wyłączony'}")
+    if "wlaczony" in dane:
+        czesci.append(f"Węzeł: {'włączony' if dane['wlaczony'] else 'wyłączony'}")
+    out = d if isinstance(d, dict) else {"ok": True}
+    return {**out, "ok": True, "stan": stan, "msg": " · ".join(czesci)}
 
 
 # --------------------------------------------------------------------------- paczki do odbioru i nowe w Jellyfinie
@@ -2312,11 +2364,13 @@ def _glos_zasilanie(akcja, t):
         Z.agent(pc, "/api/zasilanie/zablokuj", method="POST", body={}, timeout=6)
         return f"Blokuję {pc['nazwa']}."
     pyt, robi = {"wylacz": ("wyłączyć", "wyłączam"), "uspij": ("uśpić", "usypiam"), "restart": ("zrestartować", "restartuję")}[akcja]
+    trwa_gra = bool(Z.wezel_pc_id() and pc["id"] == Z.wezel_pc_id() and Z.wezel_stan(pc).get("stan") == "gra")
 
     def wykonaj():
         Z.agent(pc, f"/api/zasilanie/{akcja}", method="POST", body={}, timeout=6)
         return f"Dobrze, {robi} {pc['nazwa']}."
-    return _czekaj_na_tak(wykonaj, f"Na pewno {pyt} {pc['nazwa']}?")
+    pytanie = f"Trwa gra. Na pewno {pyt} {pc['nazwa']}?" if trwa_gra else f"Na pewno {pyt} {pc['nazwa']}?"
+    return _czekaj_na_tak(wykonaj, pytanie)
 
 
 def _glos_potwierdzenie(t):
@@ -3501,7 +3555,7 @@ def tab_serwery():
 
 TABS = {
     "dzien": tab_dzien,
-    "pc": lambda: {"pcs": _tab_pc()},
+    "pc": tab_pc,
     "procesy": lambda: {"pcs": cache.get("procesy", 2, _procesy)},
     # Muzyka i Discord w jednej zakładce (2026-11-20), żeby zrobić miejsce na Claude
     "muzyka": lambda: {"pcs": cache.get("muzyka", 2, lambda: Z.pc_stan(("media", "audio"))),
@@ -3697,6 +3751,8 @@ class H(BaseHTTPRequestHandler):
             if m.group(2) == "wol":
                 wol(pc["mac"])
                 return self.odpowiedz(200, {"ok": True, "msg": f"Wysłano WoL do {pc['nazwa']}"})
+            if m.group(2) == "wezel/tryb":
+                return self.odpowiedz(200, wezel_ustaw_tryb(pc, b))
             if not POLECENIA_PC.fullmatch(m.group(2)):
                 return self.blad(404, "nie ma takiego polecenia")
             d = Z.agent(pc, f"/api/{m.group(2)}", method="POST", body=b, timeout=90 if m.group(2) == "speedtest" else 6)

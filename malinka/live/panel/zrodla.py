@@ -129,9 +129,49 @@ def agent(pc, sciezka, method="GET", body=None, timeout=2.5, surowe=False):
                    headers={"X-Agent-Token": AGENT_TOKEN})
 
 
-def pc_stan(czesci=("stan", "audio")):
-    """Dla każdego komputera: online + wybrane części (/api/stan, /api/audio, /api/media)."""
+def wezel_pc_id():
+    """Id komputera z PCS będącego węzłem GPU (WEZEL_PC, domyślnie 'gaming'; puste = wyłączone)."""
+    return (E("WEZEL_PC", "gaming") or "").strip().lower()
+
+
+def _wezel_spi(powod="agent nie odpowiada"):
+    return {"stan": "śpi", "online": False, "sesja": None, "powody": [powod],
+            "trybGry": False, "wlaczony": False, "naSucho": False,
+            "doUspieniaS": None, "blokady": [], "llm": None}
+
+
+def wezel_stan(pc):
+    """Stan węzła GPU z GET /api/wezel na pc-agencie; brak odpowiedzi = stan 'śpi'."""
+    try:
+        d = agent(pc, "/api/wezel", timeout=2)
+    except urllib.error.HTTPError as e:
+        return _wezel_spi(f"błąd agenta (HTTP {e.code})")
+    except Exception:  # noqa: BLE001  komputer śpi albo agent nie odpowiada
+        return _wezel_spi()
+    if not isinstance(d, dict):
+        return _wezel_spi()
+    stan = d.get("stan")
+    if stan not in ("gra", "praca", "wolny"):
+        stan = "praca"
+    return {
+        "stan": stan,
+        "online": True,
+        "sesja": d.get("sesja"),
+        "powody": list(d.get("powody") or []),
+        "trybGry": bool(d.get("trybGry")),
+        "wlaczony": bool(d.get("wlaczony")),
+        "naSucho": bool(d.get("naSucho")),
+        "doUspieniaS": d.get("doUspieniaS"),
+        "blokady": list(d.get("blokady") or []),
+        "llm": d.get("llm") if isinstance(d.get("llm"), dict) else None,
+    }
+
+
+def pc_stan(czesci=("stan", "audio"), z_wezlem=False):
+    """Dla każdego komputera: online + wybrane części (/api/stan, /api/audio, /api/media).
+    Przy z_wezlem=True dla komputera o id WEZEL_PC dokłada stan z GET /api/wezel (brak odpowiedzi = 'śpi')."""
     pcs = lista_pc()
+    wezel_id = wezel_pc_id() if z_wezlem else ""
 
     def jeden(pc):
         wynik = {"id": pc["id"], "nazwa": pc["nazwa"], "wol": bool(pc["mac"])}
@@ -142,9 +182,62 @@ def pc_stan(czesci=("stan", "audio")):
         except Exception as e:  # noqa: BLE001
             wynik["online"] = False
             wynik["error"] = f"{type(e).__name__}: {e}"[:200]
+        if wezel_id and pc["id"] == wezel_id:
+            wynik["wezel"] = wezel_stan(pc) if wynik["online"] else _wezel_spi()
         return wynik
 
     return list(pula.map(jeden, pcs)) if pcs else []
+
+
+# --------------------------------------------------------------------------- kolejka zadań GPU (serwer po LAN-ie)
+# Kolejka stoi na serwerze, który śpi gdy bezczynny — panel go NIE budzi.
+# Krótki timeout (2 s), cache ok. 8 s, po błędzie ponawia nie częściej niż co 30 s.
+KOLEJKA_TIMEOUT = 2.0
+KOLEJKA_TTL_OK = 8.0
+KOLEJKA_TTL_BLAD = 30.0
+_kolejka_lock = threading.Lock()
+_kolejka_cache = {"ts": 0.0, "ttl": 0.0, "url": "", "val": None}
+
+
+def kolejka_cache_wyczysc():
+    with _kolejka_lock:
+        _kolejka_cache.update(ts=0.0, ttl=0.0, url="", val=None)
+
+
+def kolejka_stan(teraz_fn=time.time):
+    """Liczba zadań w kolejce (czekające i liczone osobno). Brak KOLEJKA_URL -> {'disabled': True}."""
+    url = (E("KOLEJKA_URL", "") or "").strip().rstrip("/")
+    if not url:
+        return {"disabled": True}
+    t = teraz_fn()
+    with _kolejka_lock:
+        if (_kolejka_cache["val"] is not None
+                and _kolejka_cache["url"] == url
+                and t - _kolejka_cache["ts"] < _kolejka_cache["ttl"]):
+            return dict(_kolejka_cache["val"])
+    token = (E("KOLEJKA_TOKEN", "") or "").strip()
+    naglowki = {"X-Token": token} if token else {}
+    try:
+        odp = zadanie(f"{url}/api/zadania", headers=naglowki, timeout=KOLEJKA_TIMEOUT)
+        zadania = odp.get("zadania") if isinstance(odp, dict) else None
+        if not isinstance(zadania, list):
+            raise ValueError("niepoprawna odpowiedź kolejki")
+        czeka = sum(1 for z in zadania if isinstance(z, dict) and z.get("stan") == "czeka")
+        liczone = sum(1 for z in zadania if isinstance(z, dict) and z.get("stan") == "przydzielone")
+        val = {"disabled": False, "spi": False, "czeka": czeka, "liczone": liczone}
+        ttl = KOLEJKA_TTL_OK
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            val = {"disabled": False, "spi": False, "error": f"HTTP {e.code} (zły KOLEJKA_TOKEN)"}
+        else:
+            val = {"disabled": False, "spi": True}
+        ttl = KOLEJKA_TTL_BLAD
+    except Exception:  # noqa: BLE001  serwer śpi / nie odpowiada
+        val = {"disabled": False, "spi": True}
+        ttl = KOLEJKA_TTL_BLAD
+    with _kolejka_lock:
+        _kolejka_cache.update(ts=teraz_fn(), ttl=ttl, url=url, val=val)
+    return dict(val)
 
 
 def pc_online():

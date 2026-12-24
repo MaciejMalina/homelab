@@ -515,17 +515,55 @@ function wybierzPc(pcs, preferuj) {
   if (pc) wybranyPc = pc.id;
   return pc;
 }
-function pcOffline(pc) {
-  return `<div class="siatka"><div class="karta" style="align-items:center;justify-content:center;text-align:center;gap:10px">
+function pcOfflineKarta(pc) {
+  return `<div class="karta" style="align-items:center;justify-content:center;text-align:center;gap:10px">
     <div style="font-size:40px">💤</div><div style="font-size:18px;font-weight:700">${esc(pc.nazwa)} jest offline</div>
     <div class="przyg mala">${esc(pc.error || "")}</div>
     ${pc.wol ? `<button class="glowny" style="width:220px" data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="wol">Obudź (Wake-on-LAN)</button>`
-    : `<div class="przyg mala">Bez MAC w PCS — Wake-on-LAN niedostępny (laptop: włącz ręcznie)</div>`}</div></div>`;
+    : `<div class="przyg mala">Bez MAC w PCS — Wake-on-LAN niedostępny (laptop: włącz ręcznie)</div>`}</div>`;
+}
+function pcOffline(pc) {
+  return `<div class="siatka">${pcOfflineKarta(pc)}</div>`;
 }
 
 // ================================================================== zakładki: rysowanie
 const wynikiSpeedPc = {};
 const RENDER = {};
+
+const STAN_WEZLA = {
+  gra: ["czerwona", "gra"],
+  praca: ["zolta", "praca"],
+  wolny: ["zielona", "wolny"],
+  "śpi": ["", "śpi"],
+};
+
+function kartaWezla(pc, kolejka) {
+  const w = pc.wezel;
+  if (!w) return "";
+  const [kl, et] = STAN_WEZLA[w.stan] || ["", w.stan || "śpi"];
+  const powod = (w.powody || []).slice(0, 2).join(", ");
+  let info = powod || (w.stan === "śpi" ? "agent nie odpowiada" : "");
+  if (w.stan === "wolny") {
+    if (w.doUspieniaS != null) info += (info ? " · " : "") + `do uśpienia/wył. ${eta(w.doUspieniaS)}`;
+    else if ((w.blokady || []).length) info += (info ? " · " : "") + `wstrzymane: ${w.blokady.slice(0, 2).join(", ")}`;
+  }
+  let kolHtml = "";
+  if (kolejka && !kolejka.disabled) {
+    if (kolejka.spi) kolHtml = `<div class="mala przyg">Kolejka: <b>serwer śpi</b></div>`;
+    else if (kolejka.error) kolHtml = `<div class="mala zle-t">Kolejka: ${esc(kolejka.error)}</div>`;
+    else kolHtml = `<div class="mala przyg">Kolejka: czeka <b>${kolejka.czeka ?? 0}</b> · liczone <b>${kolejka.liczone ?? 0}</b></div>`;
+  }
+  const wyl = !w.online ? "disabled" : "";
+  const trybAkt = w.online && w.trybGry ? "aktywny" : "";
+  const wezelAkt = w.online && w.wlaczony ? "aktywny" : "";
+  return `<div class="karta wezel-karta"><h2>Węzeł GPU<span class="etykieta ${kl}">${esc(et)}</span></h2>
+    ${info ? `<div class="mala przyg wezel-opis" title="${esc(info)}">${esc(info)}</div>` : ""}
+    ${kolHtml}
+    <div class="przyciski wezel-przelaczniki">
+      <button class="chip maly ${trybAkt}" data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="wezel/tryb" ${bodyAttr({ trybGry: !w.trybGry })} ${wyl}>🎮 Tryb gry: ${w.online ? (w.trybGry ? "Wł." : "Wył.") : "–"}</button>
+      <button class="chip maly ${wezelAkt}" data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="wezel/tryb" ${bodyAttr({ wlaczony: !w.wlaczony })} ${wyl}>⚡ Węzeł: ${w.online ? (w.wlaczony ? "Wł." : "Wył.") : "–"}</button>
+    </div></div>`;
+}
 
 RENDER.pc = (d) => {
   const [pcs, err] = zrodlo(d.pcs, "Komputery");
@@ -533,7 +571,13 @@ RENDER.pc = (d) => {
   if (!pcs.length) return pustoHtml("Brak komputerów — ustaw PCS i AGENT_TOKEN w .env panelu i zainstaluj agenta (pc-agent).");
   const pc = wybierzPc(pcs);
   chipyPc(pcs);
-  if (!pc.online) return pcOffline(pc);
+  if (!pc.online) {
+    if (pc.wezel) {
+      return `<div class="siatka pc-uklad">${pcOfflineKarta(pc)}
+        <div class="siatka" style="grid-template-rows:auto 1fr;gap:8px">${kartaWezla(pc, d.kolejka)}</div></div>`;
+    }
+    return pcOffline(pc);
+  }
   const s = pc.stan || {}, cpu = s.cpu || {}, gpu = s.gpu || {}, a = pc.audio || {};
   const ramP = s.ramRazemGb ? (100 * s.ramUzyteGb) / s.ramRazemGb : null;
   const vramP = gpu.vramRazemMb ? (100 * gpu.vramUzyteMb) / gpu.vramRazemMb : null;
@@ -553,6 +597,8 @@ RENDER.pc = (d) => {
   ].join("");
   const urz = (a.urzadzenia || []).map((u) =>
     `<button class="chip ${u.domyslne ? "aktywny" : ""}" data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="audio/wyjscie" ${bodyAttr({ id: u.id })}>${u.domyslne ? "🎧 " : ""}${esc(u.nazwa)}</button>`).join("");
+  const wezelHtml = kartaWezla(pc, d.kolejka);
+  const potwZas = pc.wezel && pc.wezel.stan === "gra" ? 'data-potwierdz="Trwa gra. Na pewno?"' : "data-potwierdz";
   return `<div class="siatka pc-uklad">
     <div class="karta"><h2>Sprzęt i temperatury<span class="prawo">${esc(s.host || "")}</span></h2>
       <div class="kafle" style="grid-template-columns:repeat(3,1fr)">${kafle}</div>
@@ -561,7 +607,8 @@ RENDER.pc = (d) => {
         <button data-akcja="pc-procesy">☰ Procesy ›</button>
         <div class="mala przyg" style="align-self:center">${sp ? `↓ ${sp.pobieranieMbps} · ↑ ${sp.wysylanieMbps} Mb/s${sp.pingMs != null ? ` · ${Math.round(sp.pingMs)} ms` : ""}` : "Test: 25 MB w dół, 10 MB w górę"}</div>
       </div></div>
-    <div class="siatka" style="grid-template-rows:auto 1fr;gap:8px">
+    <div class="siatka ${wezelHtml ? "pc-prawa-wezel" : ""}" style="${wezelHtml ? "" : "grid-template-rows:auto 1fr;"}gap:8px">
+      ${wezelHtml}
       <div class="karta"><h2>Dźwięk<span class="prawo">${a.glosnosc != null ? a.glosnosc + "%" : ""}</span></h2>
         <div class="chipy" style="margin-bottom:6px">${urz || '<span class="przyg mala">brak urządzeń</span>'}</div>
         <div class="suwak"><button data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="audio/wycisz" ${bodyAttr({})}>${a.wyciszony ? "🔇" : "🔊"}</button>
@@ -569,9 +616,9 @@ RENDER.pc = (d) => {
       </div>
       <div class="karta"><h2>Zasilanie</h2>
         <div class="przyciski" style="flex:1">
-          <button data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="zasilanie/uspij" data-potwierdz>🌙 Uśpij</button>
-          <button class="groznie" data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="zasilanie/wylacz" data-potwierdz>⏻ Wyłącz</button>
-          <button data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="zasilanie/restart" data-potwierdz>↻ Restart</button>
+          <button data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="zasilanie/uspij" ${potwZas}>🌙 Uśpij</button>
+          <button class="groznie" data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="zasilanie/wylacz" ${potwZas}>⏻ Wyłącz</button>
+          <button data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="zasilanie/restart" ${potwZas}>↻ Restart</button>
           <button data-akcja="pc-cmd" data-pc="${esc(pc.id)}" data-cmd="zasilanie/zablokuj">🔒 Zablokuj</button>
         </div></div>
     </div></div>`;
@@ -1536,7 +1583,7 @@ document.addEventListener("click", (e) => {
   if (!b || b.disabled) return;
   if (b.hasAttribute("data-potwierdz") && !b.classList.contains("potwierdz")) {
     b.dataset.tekst = b.innerHTML;
-    b.classList.add("potwierdz"); b.innerHTML = "Na pewno?";
+    b.classList.add("potwierdz"); b.textContent = b.getAttribute("data-potwierdz") || "Na pewno?";
     blokadaRenderu = Date.now() + 4000;
     setTimeout(() => { if (b.isConnected && b.classList.contains("potwierdz")) { b.classList.remove("potwierdz"); b.innerHTML = b.dataset.tekst; } }, 4000);
     return;
@@ -1556,6 +1603,17 @@ document.addEventListener("click", (e) => {
     case "pc-cmd":
       akcjaPost(b, `/api/pc/${encodeURIComponent(b.dataset.pc)}/${b.dataset.cmd}`, body, (r) => {
         if (b.dataset.cmd === "speedtest") { wynikiSpeedPc[b.dataset.pc] = r; toast(`PC: ↓ ${r.pobieranieMbps} · ↑ ${r.wysylanieMbps} Mb/s`); }
+        else if (b.dataset.cmd === "wezel/tryb") {
+          if (r && r.msg) toast(r.msg);
+          const pcs = dane.pc && dane.pc.pcs && dane.pc.pcs.ok ? dane.pc.pcs.data : null;
+          const cel = Array.isArray(pcs) ? pcs.find((p) => p.id === b.dataset.pc) : null;
+          if (cel && r && r.stan) {
+            cel.wezel = { ...(cel.wezel || {}), ...r.stan, online: true };
+            if (aktywna === "pc") renderuj("pc", dane.pc, true);
+          } else {
+            odswiezTeraz();
+          }
+        }
         else if (r && r.msg) toast(r.msg);
       });
       break;
