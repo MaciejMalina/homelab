@@ -2749,6 +2749,35 @@ def _glos_kalendarz(src, t):
                           else " Serwer śpi — budzę go, wydarzenie trafi do kalendarza, gdy wstanie.")}
 
 
+# --------------------------------------------------------------------------- „sprawdź w notatkach …” (Pamięć domowa na serwerze)
+PAMIEC_URL = E("PAMIEC_URL", "").rstrip("/")
+PAMIEC_TOKEN = E("PAMIEC_TOKEN", "")
+NOTATKI_GLOS = (r"^(?:(?:sprawdz|zobacz|poszukaj|znajdz|szukaj)\w*\s+)?(?:mi\s+)?w\s+(?:moich\s+|swoich\s+)?notatk\w*"
+                r"[\s,:]*")
+
+
+def _glos_notatki(pytanie):
+    pytanie = pytanie.strip(" ,:.?!")
+    if not pytanie:
+        return {"odp": "Co mam sprawdzić? Powiedz na przykład: sprawdź w notatkach, co planowałem na etap siódmy."}
+    if not (PAMIEC_URL and PAMIEC_TOKEN):
+        return {"odp": "Notatki nie są skonfigurowane."}
+    if not serwer_up():
+        akcja_wake()
+        return {"odp": "Serwer śpi, więc go budzę. Zapytaj jeszcze raz za dwie minuty."}
+    try:   # panel w telefonie czeka na odpowiedź 130 s
+        _, d = http_json(f"{PAMIEC_URL}/pytaj", method="POST", body={"pytanie": pytanie},
+                         headers={"Authorization": f"Bearer {PAMIEC_TOKEN}"}, timeout=120)
+    except OSError:
+        return {"odp": "Notatki na razie nie odpowiadają. Spróbuj za minutę."}
+    odp = re.sub(r"\s*\[\d+(?:\s*,\s*\d+)*\]", "", (d or {}).get("odpowiedz") or "").strip()
+    if not odp:
+        return {"odp": "Nie dostałem odpowiedzi z notatek."}
+    pliki = [z.get("nazwa") or z.get("sciezka") for z in (d or {}).get("zrodla") or []]
+    zrodla = f" (Źródła: {', '.join(p for p in pliki if p)})" if any(pliki) else ""
+    return {"odp": odp + zrodla, "mow_tekst": odp, "mow_limit": BRIEF_ZNAKI, "ai": True}
+
+
 def jarvis(tekst):
     src = (tekst or "").strip().strip(" .!?")
     t = _bez_ogonkow(src)
@@ -2767,6 +2796,10 @@ def jarvis(tekst):
     # czeka potwierdzenie „wyłączyć / uśpić komputer?” — „tak” wykonuje, „nie” anuluje (30 s)
     if odp := _glos_potwierdzenie(t):
         return {"odp": odp}
+
+    # „sprawdź w notatkach …” — przed resztą komend, bo pytanie może zawierać ich słowa („jak włączyć serwer”)
+    if m := re.match(NOTATKI_GLOS, t):
+        return _glos_notatki(src[m.end():])
 
     # trwa odliczanie „Dobranoc”: każde „anuluj / stop / nie / przerwij” je przerywa
     if dobranoc_trwa() and re.search(r"\b(anuluj|przerwij|stop|nie|zatrzymaj|czekaj)", t):
@@ -2908,7 +2941,7 @@ def jarvis_api(tekst):
         w = jarvis(tekst)
     except Exception as e:  # noqa: BLE001  odpowiedź ma być zawsze do przeczytania
         w = {"odp": f"Nie udało się: {e}", "blad": True}
-    w["mow"] = _do_mowy(w["odp"], w.pop("mow_limit", 500))
+    w["mow"] = _do_mowy(w.pop("mow_tekst", w["odp"]), w.pop("mow_limit", 500))
     return w
 
 
