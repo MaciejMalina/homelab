@@ -8,5 +8,6 @@
 
   <ItemGroup>
     <Compile Include="..\pc-agent\Wezel.cs" Link="Wezel.cs" />
+    <Compile Include="..\pc-agent\DziennikWezla.cs" Link="DziennikWezla.cs" />
   </ItemGroup>
 </Project>

@@ -398,5 +398,408 @@ Test("Wybudzenie resetuje sesję i licznik uśpienia", () =>
     AsertRowne<int?>(1200, w.Raport().DoUspieniaS, "nowe pełne 20 min");
 });
 
+// ------------------------------------------------------------------ testy dziennika węzła
+
+List<string> KrokZDziennikiem(
+    Wezel w,
+    SledzenieDziennikaWezla dz,
+    MigawkaSygnalow m,
+    string poBezczynnosci = "uspij",
+    ZrodlaSzczegolow? szczegoly = null)
+{
+    var poprzStan = w.Stan;
+    var poprzSesja = w.Sesja;
+    var dec = w.Krok(m);
+    var rap = w.Raport();
+    return dz.PrzetworzTick(m, poprzStan, poprzSesja, dec, rap, poBezczynnosci, szczegoly);
+}
+
+Test("KonfiguracjaWezla: DniLogow domyślnie 14, min 1", () =>
+{
+    var cfg = new KonfiguracjaWezla();
+    AsertRowne(14, cfg.DniLogow, "domyślnie 14");
+
+    cfg.DniLogow = 1;
+    cfg.UzupelnijDomyslne();
+    AsertRowne(1, cfg.DniLogow, "min 1 akceptowane");
+
+    cfg.DniLogow = 0;
+    cfg.UzupelnijDomyslne();
+    AsertRowne(14, cfg.DniLogow, "0 wraca do domyślnych 14");
+
+    cfg.DniLogow = -5;
+    cfg.UzupelnijDomyslne();
+    AsertRowne(14, cfg.DniLogow, "ujemne wraca do domyślnych 14");
+});
+
+Test("Dziennik: pojawienie i zniknięcie blokad z czasem trwania, bez spamu przy zmianie MB/s", () =>
+{
+    var w = NowyWezel(odStartu: TimeSpan.FromHours(1));
+    var dz = new SledzenieDziennikaWezla(t0);
+    var t = t0 + TimeSpan.FromSeconds(3);
+
+    var wpisy1 = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { Pobieranie = true, OdbiorMbNaS = 3.5 },
+        szczegoly: new ZrodlaSzczegolow { Pobieranie = () => "średnia 3.5 MB/s; karty: Ethernet: 4.0 MB/s" });
+    Asert(wpisy1.Any(l => l.Contains("blokada początek: pobieranie") && l.Contains("Ethernet")), "loguje pojawienie pobierania ze szczegółami");
+
+    // Kolejne ticki ze zmieniającymi się liczbami MB/s NIE generują wpisów (kroki <= 30 s, bez wybudzenia)
+    t += TimeSpan.FromSeconds(30);
+    var wpisy2 = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { Pobieranie = true, OdbiorMbNaS = 12.4 });
+    AsertRowne(0, wpisy2.Count, "zmiana MB/s to nie zmiana");
+
+    t += TimeSpan.FromSeconds(30);
+    var wpisy3 = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { Pobieranie = true, OdbiorMbNaS = 1.8 });
+    AsertRowne(0, wpisy3.Count, "nadal brak spamu");
+
+    t += TimeSpan.FromSeconds(30);
+    var wpisy3b = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { Pobieranie = true, OdbiorMbNaS = 6.2 });
+    AsertRowne(0, wpisy3b.Count, "wciąż brak spamu");
+
+    // Po 93 s pobieranie znika
+    var wpisy4 = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t + TimeSpan.FromSeconds(3)));
+    Asert(wpisy4.Any(l => l.Contains("blokada koniec: pobieranie") && l.Contains("1 min 33 s")),
+        $"powinno zalogować koniec z czasem trwania, było: {string.Join(" | ", wpisy4)}");
+});
+
+Test("Dziennik: kosztowne szczegóły blokad wywoływane wyłącznie raz przy pojawieniu się", () =>
+{
+    var w = NowyWezel(odStartu: TimeSpan.FromHours(1));
+    var dz = new SledzenieDziennikaWezla(t0);
+    int liczLlm = 0, liczSsh = 0, liczPob = 0, liczAudio = 0, liczPowercfg = 0, liczBlad = 0;
+
+    var szczegoly = new ZrodlaSzczegolow
+    {
+        Llm = () => { liczLlm++; return "llama-server PID 100: +2.00 s CPU"; },
+        Ssh = () => { liczSsh++; return "203.0.113.10:51234"; },
+        Pobieranie = () => { liczPob++; return "średnia 5.0 MB/s; karty: Wi-Fi: 5.0 MB/s"; },
+        Dzwiek = () => { liczAudio++; return "szczyt główny 0.250; sesje: chrome (PID 200): 0.240"; },
+        PoPojawieniuBlokadySystemu = () => { liczPowercfg++; },
+        BladOdczytu = nazwa => { liczBlad++; return $"wyjątek w {nazwa}"; },
+    };
+
+    var t = t0;
+    for (var i = 0; i < 5; i++)
+    {
+        t += TimeSpan.FromSeconds(3);
+        var m = MigawkaSygnalow.Pusta(t) with
+        {
+            LlmDziala = true,
+            LlmZajety = true,
+            SesjaSsh = true,
+            Pobieranie = true,
+            OdbiorMbNaS = 5.0 + i,
+            DzwiekGra = true,
+            BlokadaSystemu = true,
+            BledyOdczytu = new[] { "audio" },
+        };
+        var wpisy = KrokZDziennikiem(w, dz, m, szczegoly: szczegoly);
+        if (i == 0)
+        {
+            Asert(wpisy.Any(l => l.Contains("LLM zajęty") && l.Contains("PID 100")), "szczegóły LLM");
+            Asert(wpisy.Any(l => l.Contains("sesja SSH") && l.Contains("203.0.113.10:51234")), "szczegóły SSH");
+            Asert(wpisy.Any(l => l.Contains("pobieranie") && l.Contains("Wi-Fi")), "szczegóły pobierania");
+            Asert(wpisy.Any(l => l.Contains("dźwięk") && l.Contains("chrome")), "szczegóły dźwięku");
+            Asert(wpisy.Any(l => l.Contains("blokada uśpienia przez inną aplikację")), "blokada systemu");
+            Asert(wpisy.Any(l => l.Contains("błąd odczytu: audio") && l.Contains("wyjątek w audio")), "szczegóły błędu");
+        }
+        else
+        {
+            AsertRowne(0, wpisy.Count, $"tick {i} bez zmian nie powinien logować");
+        }
+    }
+
+    AsertRowne(1, liczLlm, "LLM wywołany raz");
+    AsertRowne(1, liczSsh, "SSH wywołany raz");
+    AsertRowne(1, liczPob, "pobieranie wywołane raz");
+    AsertRowne(1, liczAudio, "audio wywołane raz");
+    AsertRowne(1, liczPowercfg, "powercfg wywołany raz");
+    AsertRowne(1, liczBlad, "błąd wywołany raz");
+
+    // Zniknięcie wszystkich blokad, potem ponowne pojawienie się dźwięku
+    t += TimeSpan.FromSeconds(3);
+    var koniec = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t), szczegoly: szczegoly);
+    AsertRowne(6, koniec.Count, "6 wpisów zakończenia blokad");
+    AsertRowne(1, liczAudio, "zniknięcie nie wywołuje szczegółów audio");
+
+    t += TimeSpan.FromSeconds(3);
+    KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { DzwiekGra = true }, szczegoly: szczegoly);
+    AsertRowne(2, liczAudio, "ponowne pojawienie dźwięku znów pobiera szczegóły");
+});
+
+Test("Dziennik: odliczanie do uśpienia — start, przerwanie blokadą, przerwanie zmianą stanu i wyzwolenie", () =>
+{
+    var w = NowyWezel(odStartu: TimeSpan.FromSeconds(20));
+    var dz = new SledzenieDziennikaWezla(t0);
+    var t = t0 + TimeSpan.FromSeconds(5);
+    Asert(w.Obudzil(t, "wol").Przyjeto, "przejęcie");
+
+    // Start odliczania
+    t += TimeSpan.FromSeconds(3);
+    var start = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t));
+    Asert(start.Any(l => l.Contains("odliczanie do uśpienia: start (1200 s)")), $"start 1200 s: {string.Join(" | ", start)}");
+
+    // Normalne tykanie przez 5 min — brak wpisów
+    for (var i = 0; i < 30; i++)
+    {
+        t += TimeSpan.FromSeconds(10);
+        var cisza = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t));
+        AsertRowne(0, cisza.Count, "brak wpisów w trakcie normalnego odliczania");
+    }
+
+    // Blokada SSH przerywa odliczanie przy 900 s
+    t += TimeSpan.FromSeconds(3);
+    var przerwaBlok = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { SesjaSsh = true });
+    Asert(przerwaBlok.Any(l => l.Contains("odliczanie do uśpienia: przerwane") && l.Contains("900 s") && l.Contains("sesja SSH")),
+        $"przerwanie przez SSH: {string.Join(" | ", przerwaBlok)}");
+
+    // Zniknięcie SSH -> nowy start odliczania
+    t += TimeSpan.FromSeconds(3);
+    var nowyStart = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t));
+    Asert(nowyStart.Any(l => l.Contains("odliczanie do uśpienia: start (1200 s)")), "restart odliczania po ustąpieniu SSH");
+
+    // Przewijamy pełne 20 min -> wyzwolenie uśpienia (na sucho)
+    var koniecCzasu = t + TimeSpan.FromMinutes(20);
+    List<string> ostatnie = new();
+    while (t < koniecCzasu)
+    {
+        t += TimeSpan.FromSeconds(10);
+        if (t > koniecCzasu) t = koniecCzasu;
+        ostatnie = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t));
+    }
+    Asert(ostatnie.Any(l => l.Contains("wyzwolono uśpienie (na sucho)")), $"wyzwolenie uśpienia: {string.Join(" | ", ostatnie)}");
+
+    // Po wyzwoleniu kolejny tick znów startuje odliczanie, a gra je przerywa
+    t += TimeSpan.FromSeconds(3);
+    KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t));
+    t += TimeSpan.FromSeconds(10);
+    KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t));
+    t += TimeSpan.FromSeconds(3);
+    var gra = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { SygnalyGry = new[] { "Steam: gra 730" } });
+    Asert(gra.Any(l => l.Contains("stan: wolny -> gra") && l.Contains("Steam: gra 730")), $"zmiana stanu na grę: {string.Join(" | ", gra)}");
+    Asert(gra.Any(l => l.Contains("odliczanie do uśpienia: przerwane") && l.Contains("1190 s") && l.Contains("wolny -> gra")),
+        $"przerwanie odliczania przez grę: {string.Join(" | ", gra)}");
+});
+
+Test("Dziennik: wejście użytkownika logowane tylko w sesji węzła (pierwsze i potwierdzone)", () =>
+{
+    var w = NowyWezel(odStartu: TimeSpan.FromSeconds(20));
+    var dz = new SledzenieDziennikaWezla(t0);
+    var wywolaniaWejscia = 0;
+    var szczegoly = new ZrodlaSzczegolow
+    {
+        WejscieUzytkownika = () => { wywolaniaWejscia++; return "mysz (dx=5, dy=-2, przyciski=brak) [HID#VID_046D&PID_C08B]"; },
+    };
+
+    // W pracy (poza sesją węzła) — NIE zapisuj wejścia i nie pytaj o szczegóły!
+    var t = t0 + TimeSpan.FromSeconds(3);
+    var wPracy = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { WykrytoWejscie = true }, szczegoly: szczegoly);
+    AsertRowne(0, wywolaniaWejscia, "poza sesją węzła nie pobiera szczegółów wejścia");
+    Asert(!wPracy.Any(l => l.Contains("wejście użytkownika")), "poza sesją węzła brak wpisów wejścia");
+
+    // Odczekaj ponad okno potwierdzenia (60 s), żeby pierwsze wejście w sesji węzła było niepotwierdzone
+    t += TimeSpan.FromSeconds(70);
+    // Przewiń po 10 s żeby nie wywołać wybudzenia (>30 s)
+    t = t0 + TimeSpan.FromSeconds(3);
+    for (var i = 0; i < 7; i++)
+    {
+        t += TimeSpan.FromSeconds(10);
+        KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t), szczegoly: szczegoly);
+    }
+
+    // Przejęcie sesji węzła (byloWejsciePoWybudzeniu jest false, bo wejście było w 3. s <= 15 s)
+    Asert(w.Obudzil(t + TimeSpan.FromSeconds(2), "wol").Przyjeto, "przejęcie sesji");
+    t += TimeSpan.FromSeconds(5);
+    KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t), szczegoly: szczegoly);
+
+    // 1. wejście w sesji węzła — niepotwierdzone
+    t += TimeSpan.FromSeconds(3);
+    var pierwsze = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { WykrytoWejscie = true }, szczegoly: szczegoly);
+    AsertRowne(1, wywolaniaWejscia, "pierwsze wejście w sesji węzła wywołuje szczegóły");
+    Asert(pierwsze.Any(l => l.Contains("wejście użytkownika [pierwsze (niepotwierdzone)]") && l.Contains("VID_046D")),
+        $"niepotwierdzone wejście: {string.Join(" | ", pierwsze)}");
+
+    // 2. wejście w oknie 60 s — potwierdzone (przejęcie sesji!)
+    t += TimeSpan.FromSeconds(5);
+    var drugie = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { WykrytoWejscie = true }, szczegoly: szczegoly);
+    AsertRowne(2, wywolaniaWejscia, "potwierdzone wejście wywołuje szczegóły");
+    Asert(drugie.Any(l => l.Contains("wejście użytkownika [potwierdzone — przejęcie sesji]") && l.Contains("VID_046D")),
+        $"potwierdzone wejście: {string.Join(" | ", drugie)}");
+    Asert(drugie.Any(l => l.Contains("stan: wolny -> praca")), "zmiana stanu po przejęciu");
+
+    // Kolejne wejście już w sesji właściciela — znowu cisza!
+    t += TimeSpan.FromSeconds(3);
+    var znowuPraca = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(t) with { WykrytoWejscie = true }, szczegoly: szczegoly);
+    AsertRowne(2, wywolaniaWejscia, "po powrocie do pracy nie loguje wejścia");
+    Asert(!znowuPraca.Any(l => l.Contains("wejście użytkownika")), "brak wpisów wejścia po przejęciu");
+});
+
+Test("Dziennik: wybudzenie z przerwą między tickami i formatowanie obudzil", () =>
+{
+    var w = NowyWezel(odStartu: TimeSpan.FromHours(1));
+    var dz = new SledzenieDziennikaWezla(t0);
+
+    var tWyb = t0 + TimeSpan.FromSeconds(75);
+    var wpisy = KrokZDziennikiem(w, dz, MigawkaSygnalow.Pusta(tWyb));
+    Asert(wpisy.Any(l => l.Contains("wybudzenie: przerwa między tickami 75 s")), $"wybudzenie 75 s: {string.Join(" | ", wpisy)}");
+
+    var przyjete = SledzenieDziennikaWezla.FormatujObudzil("n8n", new WynikObudzenia(true, "przejęto sesję węzła (n8n)"), StanWezla.Wolny, SesjaWezla.Wezel);
+    Asert(przyjete.Contains("obudzil przyjęte") && przyjete.Contains("n8n"), $"obudzil przyjęte: {przyjete}");
+
+    var odrzucone = SledzenieDziennikaWezla.FormatujObudzil("wol", new WynikObudzenia(false, "minęło ponad 10 min"), StanWezla.Praca, SesjaWezla.Wlasciciel);
+    Asert(odrzucone.Contains("obudzil odrzucone") && odrzucone.Contains("minęło ponad 10 min"), $"obudzil odrzucone: {odrzucone}");
+});
+
+Test("Dziennik: ParsujPowercfgRequests (EN i PL, jedna linia na wpis, pomija None/Brak)", () =>
+{
+    var en = """
+        DISPLAY:
+        None.
+
+        SYSTEM:
+        [DRIVER] Realtek High Definition Audio (HDAUDIO\FUNC_01)
+        An audio stream is currently in use.
+        [PROCESS] \Device\HarddiskVolume3\Program Files\VLC\vlc.exe
+        Playing video
+
+        AWAYMODE:
+        None.
+
+        EXECUTION:
+        None.
+
+        PERFBOOST:
+        [DRIVER] Legacy Kernel Caller
+        Power Manager
+
+        ACTIVELOCKSCREEN:
+        None.
+        """;
+
+    var wynikEn = SledzenieDziennikaWezla.ParsujPowercfgRequests(en);
+    AsertRowne(3, wynikEn.Count, "3 wpisy w wersji EN");
+    Asert(wynikEn[0].Contains("[SYSTEM]") && wynikEn[0].Contains("Realtek") && wynikEn[0].Contains("audio stream"), $"EN[0]: {wynikEn[0]}");
+    Asert(wynikEn[1].Contains("[SYSTEM]") && wynikEn[1].Contains("vlc.exe") && wynikEn[1].Contains("Playing video"), $"EN[1]: {wynikEn[1]}");
+    Asert(wynikEn[2].Contains("[PERFBOOST]") && wynikEn[2].Contains("Legacy Kernel Caller") && wynikEn[2].Contains("Power Manager"), $"EN[2]: {wynikEn[2]}");
+
+    var pl = """
+        DISPLAY:
+        Brak.
+
+        SYSTEM:
+        [PROCESS] \Device\HarddiskVolume3\Windows\System32\MoUsoCoreWorker.exe
+        USO Worker
+
+        AWAYMODE:
+        Brak.
+        """;
+
+    var wynikPl = SledzenieDziennikaWezla.ParsujPowercfgRequests(pl);
+    AsertRowne(1, wynikPl.Count, "1 wpis w wersji PL");
+    Asert(wynikPl[0].Contains("[SYSTEM]") && wynikPl[0].Contains("MoUsoCoreWorker.exe") && wynikPl[0].Contains("USO Worker"), $"PL[0]: {wynikPl[0]}");
+
+    var puste = "DISPLAY:\nNone.\nSYSTEM:\nBrak.\n";
+    AsertRowne(0, SledzenieDziennikaWezla.ParsujPowercfgRequests(puste).Count, "same None/Brak dają pustą listę");
+});
+
+Test("Dziennik: FormatujZdarzeniaWejscia (mysz, klawiatura, pad, PROGRAMOWE, awaria)", () =>
+{
+    var rawMysz = new[]
+    {
+        new ZdarzenieWejsciaRaw(1, t0, RodzajWejscia.Mysz, false, @"\\?\HID#VID_046D&PID_C08B", 3, -1, false, 0x0001, 0),
+        new ZdarzenieWejsciaRaw(2, t0, RodzajWejscia.Mysz, false, @"\\?\HID#VID_046D&PID_C08B", 7, 4, false, 0x0002, 0),
+    };
+    var opisMyszy = SledzenieDziennikaWezla.FormatujZdarzeniaWejscia(rawMysz, true, Array.Empty<int>(), null);
+    Asert(opisMyszy.Contains("dx=10, dy=3") && opisMyszy.Contains("LPM↓,LPM↑") && opisMyszy.Contains("VID_046D"), $"mysz: {opisMyszy}");
+
+    var rawProg = new[]
+    {
+        new ZdarzenieWejsciaRaw(3, t0, RodzajWejscia.Klawiatura, true, null, 0, 0, false, 0, 0),
+    };
+    var opisProg = SledzenieDziennikaWezla.FormatujZdarzeniaWejscia(rawProg, true, Array.Empty<int>(), null);
+    Asert(opisProg.Contains("PROGRAMOWE/klawiatura") && opisProg.Contains("brak urządzenia"), $"programowe: {opisProg}");
+
+    var rawPad = new[]
+    {
+        new ZdarzenieWejsciaRaw(4, t0, RodzajWejscia.Hid, false, @"\\?\HID#VID_045E&PID_02FF", 0, 0, false, 0, 0),
+    };
+    var opisPad = SledzenieDziennikaWezla.FormatujZdarzeniaWejscia(rawPad, false, new[] { 2 }, null);
+    Asert(opisPad.Contains("pad numer 2") && opisPad.Contains("VID_045E"), $"pad: {opisPad}");
+
+    var opisAwaria = SledzenieDziennikaWezla.FormatujZdarzeniaWejscia(Array.Empty<ZdarzenieWejsciaRaw>(), true, Array.Empty<int>(), "RegisterRawInputDevices błąd 87");
+    Asert(opisAwaria.Contains("nieznane") && opisAwaria.Contains("błąd 87"), $"awaria: {opisAwaria}");
+});
+
+Test("PlikDziennika: zapis dzienny, dokładny wzorzec kasowania starych plików i zmiana doby", () =>
+{
+    var kat = Path.Combine(Path.GetTempPath(), $"jarvis-test-logi-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(kat);
+    try
+    {
+        // Pliki testowe
+        File.WriteAllText(Path.Combine(kat, "wezel-2026-12-09.log"), "15 dni temu");
+        File.WriteAllText(Path.Combine(kat, "wezel-2026-12-10.log"), "14 dni temu");
+        File.WriteAllText(Path.Combine(kat, "wezel-2026-12-23.log"), "wczoraj");
+        File.WriteAllText(Path.Combine(kat, "wezel-2020-01-01.log.bak"), "nie kasuj bak");
+        File.WriteAllText(Path.Combine(kat, "wezel-2020-99-99.log"), "nie kasuj złej daty");
+        File.WriteAllText(Path.Combine(kat, "agent.log"), "nie kasuj agent.log");
+        File.WriteAllText(Path.Combine(kat, "WEZEL-2020-01-01.log"), "nie kasuj wielkich liter");
+
+        var dzien1 = new DateTime(2026, 12, 24, 13, 51, 14);
+        var plik = new PlikDziennika(kat, dniLogow: 14);
+        plik.PosprzatajStare(dzien1);
+
+        Asert(!File.Exists(Path.Combine(kat, "wezel-2026-12-09.log")), "plik sprzed 15 dni skasowany przy starcie");
+        Asert(File.Exists(Path.Combine(kat, "wezel-2026-12-10.log")), "plik sprzed dokładnie 14 dni zachowany");
+        Asert(File.Exists(Path.Combine(kat, "wezel-2026-12-23.log")), "wczorajszy zachowany");
+        Asert(File.Exists(Path.Combine(kat, "wezel-2020-01-01.log.bak")), "plik .bak nienaruszony");
+        Asert(File.Exists(Path.Combine(kat, "wezel-2020-99-99.log")), "plik ze złą datą nienaruszony");
+        Asert(File.Exists(Path.Combine(kat, "agent.log")), "agent.log nienaruszony");
+        Asert(File.Exists(Path.Combine(kat, "WEZEL-2020-01-01.log")), "wielkie litery nienaruszone");
+
+        plik.Zapisz("test wpisu", dzien1);
+        var tresc1 = File.ReadAllText(Path.Combine(kat, "wezel-2026-12-24.log"));
+        Asert(tresc1.Contains("2026-12-24 13:51:14 test wpisu"), $"format linii: {tresc1}");
+
+        // Zmiana doby: 2026-12-25 -> plik 2026-12-10 ma już 15 dni i powinien zostać skasowany!
+        var dzien2 = new DateTime(2026, 12, 25, 0, 0, 5);
+        plik.Zapisz("nowa doba", dzien2);
+        Asert(!File.Exists(Path.Combine(kat, "wezel-2026-12-10.log")), "przy zmianie doby kasuje plik starszy niż 14 dni");
+        Asert(File.Exists(Path.Combine(kat, "wezel-2026-12-25.log")), "tworzy plik na nową dobę");
+    }
+    finally
+    {
+        try { Directory.Delete(kat, recursive: true); } catch { /* ignoruj */ }
+    }
+});
+
+Test("PlikDziennika: limit dzienny zapisuje jedną linię i wznawia następnej doby", () =>
+{
+    var kat = Path.Combine(Path.GetTempPath(), $"jarvis-test-limit-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(kat);
+    try
+    {
+        var plik = new PlikDziennika(kat, dniLogow: 14, limitBajtow: 140);
+        var d1 = new DateTime(2026, 12, 24, 10, 0, 0);
+
+        for (var i = 1; i <= 6; i++)
+            plik.Zapisz($"zdarzenie numer {i} z dłuższym opisem blokady", d1.AddSeconds(i));
+
+        var linie1 = File.ReadAllLines(Path.Combine(kat, "wezel-2026-12-24.log"));
+        var ileLimitow = linie1.Count(l => l.Contains("limit dzienny osiągnięty"));
+        AsertRowne(1, ileLimitow, "dokładnie jedna linia limitu dziennego");
+        Asert(!linie1.Any(l => l.Contains("zdarzenie numer 6")), "po limicie nie zapisuje kolejnych linii");
+
+        // Następna doba -> znów zapisuje normalnie
+        var d2 = new DateTime(2026, 12, 25, 0, 1, 0);
+        plik.Zapisz("pierwszy wpis nowej doby", d2);
+        var tresc2 = File.ReadAllText(Path.Combine(kat, "wezel-2026-12-25.log"));
+        Asert(tresc2.Contains("2026-12-25 00:01:00 pierwszy wpis nowej doby"), $"zapis po zmianie doby: {tresc2}");
+    }
+    finally
+    {
+        try { Directory.Delete(kat, recursive: true); } catch { /* ignoruj */ }
+    }
+});
+
 Console.WriteLine($"Wynik: {ok} OK, {bledy} błędów.");
 return bledy == 0 ? 0 : 1;

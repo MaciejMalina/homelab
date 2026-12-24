@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -55,20 +58,25 @@ public sealed class Sygnaly
     readonly XINPUT_GAMEPAD?[] poprzedniePady = new XINPUT_GAMEPAD?[4];
     DateTime? ostatniInputPad;
     bool brakXInput;
+    bool ostatnieWejscieZLastInput;
+    List<int> ostatnieZmienionePady = new();
 
     // Stan próbek CPU llama-server
     DateTime poprzedniCzasLlm = DateTime.MinValue;
     Dictionary<int, TimeSpan> poprzednieCzasyLlm = new();
     bool ostatniLlmZajety;
+    List<(int Pid, double PrzyrostCpuS, double DtS)> ostatnieProcesyLlm = new();
 
     // Stan próbek odbioru sieci
     DateTime poprzedniCzasSieci = DateTime.MinValue;
     Dictionary<string, long> poprzednieBajtySieci = new();
     readonly Queue<double> probkiSieciMbNaS = new();
     double ostatniOdbiorMbNaS;
+    List<(string Nazwa, string Opis, double MbNaS)> ostatnieKartySieci = new();
 
-    // Tłumienie powtarzających się logów błędów
+    // Tłumienie powtarzających się logów błędów + ostatnie komunikaty wyjątków dla dziennika węzła
     readonly HashSet<string> zalogowaneBledy = new(StringComparer.Ordinal);
+    readonly Dictionary<string, string> ostatnieKomunikatyBledow = new(StringComparer.Ordinal);
 
     public Sygnaly(KonfiguracjaWezla cfg)
     {
@@ -84,6 +92,9 @@ public sealed class Sygnaly
     {
         var gry = new List<string>();
         var bledy = new List<string>();
+        ostatnieKomunikatyBledow.Clear();
+        ostatnieWejscieZLastInput = false;
+        ostatnieZmienionePady = new List<int>();
         if (bladBlokadySystemu is not null) bledy.Add(bladBlokadySystemu);
 
         Wykonaj("steam", bledy, () =>
@@ -170,10 +181,15 @@ public sealed class Sygnaly
         catch (Exception e)
         {
             bledy.Add(nazwa);
+            ostatnieKomunikatyBledow[nazwa] = e.Message;
             if (zalogowaneBledy.Add(nazwa))
                 Log.Zapisz($"Węzeł: błąd odczytu [{nazwa}]: {e.Message}");
         }
     }
+
+    public bool OstatnieWejscieZLastInput => ostatnieWejscieZLastInput;
+    public IReadOnlyList<int> OstatnieZmienionePady => ostatnieZmienionePady;
+    public string? KomunikatBledu(string nazwa) => ostatnieKomunikatyBledow.TryGetValue(nazwa, out var msg) ? msg : null;
 
     // ------------------------------------------------------------------ 1. Steam RunningAppID
     string? OdczytajSteam()
@@ -378,6 +394,7 @@ public sealed class Sygnaly
             throw new InvalidOperationException($"GetLastInputInfo błąd {Marshal.GetLastWin32Error()}");
 
         var wykryto = false;
+        var wykrytoLastInput = false;
         if (!bylPierwszyInput)
         {
             bylPierwszyInput = true;
@@ -386,14 +403,18 @@ public sealed class Sygnaly
         else if (lii.dwTime != poprzedniInputTick)
         {
             wykryto = true;
+            wykrytoLastInput = true;
             poprzedniInputTick = lii.dwTime;
         }
+        ostatnieWejscieZLastInput = wykrytoLastInput;
 
         var terazTick = unchecked((uint)Environment.TickCount64);
         var bezczynnoscMs = unchecked(terazTick - lii.dwTime);
         var bezczynnoscS = (int)(bezczynnoscMs / 1000);
 
-        if (OdczytajPady())
+        var zmienionePady = OdczytajPady();
+        ostatnieZmienionePady = zmienionePady;
+        if (zmienionePady.Count > 0)
         {
             wykryto = true;
             ostatniInputPad = teraz;
@@ -408,10 +429,10 @@ public sealed class Sygnaly
         return (wykryto, bezczynnoscS);
     }
 
-    bool OdczytajPady()
+    List<int> OdczytajPady()
     {
-        if (brakXInput) return false;
-        var wykryto = false;
+        var zmienione = new List<int>();
+        if (brakXInput) return zmienione;
         for (uint i = 0; i < 4; i++)
         {
             uint wynik;
@@ -423,7 +444,7 @@ public sealed class Sygnaly
             catch (DllNotFoundException)
             {
                 brakXInput = true;
-                return false;
+                return zmienione;
             }
 
             if (wynik != 0)
@@ -441,7 +462,7 @@ public sealed class Sygnaly
 
             if (CzyZmienionyPad(poprz, norm))
             {
-                wykryto = true;
+                zmienione.Add((int)i + 1);
                 poprzedniePady[i] = norm;
             }
             else if (norm.wButtons == 0 && norm.bLeftTrigger == 0 && norm.bRightTrigger == 0
@@ -450,7 +471,7 @@ public sealed class Sygnaly
                 poprzedniePady[i] = norm;
             }
         }
-        return wykryto;
+        return zmienione;
     }
 
     static XINPUT_GAMEPAD NormalizujPad(XINPUT_GAMEPAD g) => new()
@@ -480,6 +501,7 @@ public sealed class Sygnaly
         if (procesy.Length == 0)
         {
             poprzednieCzasyLlm.Clear();
+            ostatnieProcesyLlm.Clear();
             poprzedniCzasLlm = teraz;
             ostatniLlmZajety = false;
             return (false, false);
@@ -494,6 +516,7 @@ public sealed class Sygnaly
         }
 
         var nowe = new Dictionary<int, TimeSpan>();
+        var szczegolyProcesow = new List<(int Pid, double PrzyrostCpuS, double DtS)>();
         double przyrostCpuS = 0;
         var bladOdczytuCpu = false;
 
@@ -505,8 +528,13 @@ public sealed class Sygnaly
                 {
                     var czas = p.TotalProcessorTime;
                     nowe[p.Id] = czas;
+                    double delta = 0;
                     if (poprzednieCzasyLlm.TryGetValue(p.Id, out var stary))
-                        przyrostCpuS += Math.Max(0, (czas - stary).TotalSeconds);
+                    {
+                        delta = Math.Max(0, (czas - stary).TotalSeconds);
+                        przyrostCpuS += delta;
+                    }
+                    szczegolyProcesow.Add((p.Id, delta, dt > 0 ? dt : 0));
                 }
                 catch (InvalidOperationException)
                 {
@@ -520,10 +548,33 @@ public sealed class Sygnaly
         }
 
         poprzednieCzasyLlm = nowe;
+        ostatnieProcesyLlm = szczegolyProcesow;
         poprzedniCzasLlm = teraz;
         ostatniLlmZajety = bladOdczytuCpu || przyrostCpuS > ProgCpuLlmS;
         if (bladOdczytuCpu) throw new InvalidOperationException("brak dostępu do czasu CPU llama-server");
         return (true, ostatniLlmZajety);
+    }
+
+    public string SzczegolyLlm()
+    {
+        if (ostatnieProcesyLlm.Count == 0) return "brak aktywnych procesów llama-server";
+        var rdzenie = Math.Max(1, Environment.ProcessorCount);
+        var czesci = new List<string>(ostatnieProcesyLlm.Count);
+        foreach (var (pid, przyrost, dt) in ostatnieProcesyLlm)
+        {
+            if (dt > 0)
+            {
+                var procRdzenia = przyrost / dt * 100.0;
+                var procCaly = procRdzenia / rdzenie;
+                czesci.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"llama-server PID {pid}: +{przyrost:0.00} s CPU w {dt:0.0} s ({procRdzenia:0}% 1 rdzenia, {procCaly:0.0}% CPU)"));
+            }
+            else
+            {
+                czesci.Add(string.Create(CultureInfo.InvariantCulture, $"llama-server PID {pid}: +{przyrost:0.00} s CPU"));
+            }
+        }
+        return string.Join("; ", czesci);
     }
 
     // ------------------------------------------------------------------ 7. SSH (TCP ESTABLISHED na porcie 22)
@@ -531,6 +582,30 @@ public sealed class Sygnaly
         IPGlobalProperties.GetIPGlobalProperties()
             .GetActiveTcpConnections()
             .Any(c => c.State == TcpState.Established && c.LocalEndPoint.Port == 22);
+
+    /// <summary>Wywoływane wyłącznie przy pojawieniu się blokady SSH — zbiera zdalne adresy:port.</summary>
+    public static string SzczegolySsh()
+    {
+        try
+        {
+            var polaczenia = IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpConnections()
+                .Where(c => c.State == TcpState.Established && c.LocalEndPoint.Port == 22)
+                .Select(c => FormatujEndpoint(c.RemoteEndPoint))
+                .ToList();
+            return polaczenia.Count > 0 ? string.Join(", ", polaczenia) : "brak połączeń (zdążyło się zamknąć)";
+        }
+        catch (Exception e)
+        {
+            return $"błąd odczytu połączeń SSH: {e.Message}";
+        }
+    }
+
+    static string FormatujEndpoint(IPEndPoint ep)
+    {
+        var ip = ep.Address.IsIPv4MappedToIPv6 ? ep.Address.MapToIPv4() : ep.Address;
+        return ip.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{ip}]:{ep.Port}" : $"{ip}:{ep.Port}";
+    }
 
     // ------------------------------------------------------------------ 8. Odbiór sieci z fizycznych kart
     (bool pobieranie, double mbNaS) OdczytajSiec(DateTime teraz)
@@ -540,6 +615,7 @@ public sealed class Sygnaly
             return (ostatniOdbiorMbNaS >= ProgPobieraniaMbNaS, ostatniOdbiorMbNaS);
 
         var biezace = new Dictionary<string, long>();
+        var karty = new List<(string Nazwa, string Opis, double MbNaS)>();
         long przyrostBajtow = 0;
 
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
@@ -548,7 +624,12 @@ public sealed class Sygnaly
             var odebrane = nic.GetIPStatistics().BytesReceived;
             biezace[nic.Id] = odebrane;
             if (poprzednieBajtySieci.TryGetValue(nic.Id, out var stare) && odebrane >= stare)
-                przyrostBajtow += odebrane - stare;
+            {
+                var przyrost = odebrane - stare;
+                przyrostBajtow += przyrost;
+                if (poprzedniCzasSieci != DateTime.MinValue && dt > 0 && dt <= 30)
+                    karty.Add((nic.Name, nic.Description, przyrost / dt / 1_000_000.0));
+            }
         }
 
         if (poprzedniCzasSieci != DateTime.MinValue && dt > 0 && dt <= 30)
@@ -557,16 +638,29 @@ public sealed class Sygnaly
             probkiSieciMbNaS.Enqueue(mbNaS);
             while (probkiSieciMbNaS.Count > RozmiarOknaSieci) probkiSieciMbNaS.Dequeue();
             ostatniOdbiorMbNaS = probkiSieciMbNaS.Average();
+            ostatnieKartySieci = karty;
         }
         else
         {
             probkiSieciMbNaS.Clear();
+            ostatnieKartySieci.Clear();
             ostatniOdbiorMbNaS = 0;
         }
 
         poprzednieBajtySieci = biezace;
         poprzedniCzasSieci = teraz;
         return (ostatniOdbiorMbNaS >= ProgPobieraniaMbNaS, ostatniOdbiorMbNaS);
+    }
+
+    public string SzczegolyPobierania()
+    {
+        var aktywneKarty = ostatnieKartySieci
+            .OrderByDescending(k => k.MbNaS)
+            .Where(k => k.MbNaS >= 0.01)
+            .Select(k => string.Create(CultureInfo.InvariantCulture, $"{k.Nazwa} ({k.Opis}): {k.MbNaS:0.0} MB/s"))
+            .ToList();
+        var srednia = string.Create(CultureInfo.InvariantCulture, $"średnia {ostatniOdbiorMbNaS:0.0} MB/s");
+        return aktywneKarty.Count > 0 ? $"{srednia}; karty: {string.Join(", ", aktywneKarty)}" : srednia;
     }
 
     static bool CzyFizycznaKarta(NetworkInterface nic)
@@ -604,7 +698,84 @@ public sealed class Sygnaly
         }
     }
 
-    // ------------------------------------------------------------------ 10. SystemExecutionState (wywoływane na wątku usługi)
+    /// <summary>Wywoływane wyłącznie przy pojawieniu się blokady dźwięku — odczytuje sesje audio powyżej progu.</summary>
+    public static string SzczegolyAudio()
+    {
+        try
+        {
+            using var en = new MMDeviceEnumerator();
+            using var dom = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var szczytGlowny = dom.AudioMeterInformation.MasterPeakValue;
+            var aktywne = new List<(string Nazwa, float Szczyt)>();
+
+            var mgr = dom.AudioSessionManager;
+            mgr.RefreshSessions();
+            var sesje = mgr.Sessions;
+            for (var i = 0; i < sesje.Count; i++)
+            {
+                try
+                {
+                    var s = sesje[i];
+                    var szczyt = s.AudioMeterInformation.MasterPeakValue;
+                    if (szczyt <= ProgAudio) continue;
+
+                    string nazwa;
+                    if (s.IsSystemSoundsSession)
+                    {
+                        nazwa = "Dźwięki systemowe";
+                    }
+                    else
+                    {
+                        var pid = s.GetProcessID;
+                        nazwa = NazwaProcesuAudio(pid, s.DisplayName);
+                    }
+                    aktywne.Add((nazwa, szczyt));
+                }
+                catch
+                {
+                    // pojedyncza sesja mogła się zamknąć
+                }
+            }
+
+            var glownyTekst = string.Create(CultureInfo.InvariantCulture, $"szczyt główny {szczytGlowny:0.000}");
+            if (aktywne.Count == 0)
+                return $"{glownyTekst}; brak sesji powyżej progu";
+
+            var lista = aktywne
+                .OrderByDescending(a => a.Szczyt)
+                .Select(a => string.Create(CultureInfo.InvariantCulture, $"{a.Nazwa}: {a.Szczyt:0.000}"));
+            return $"{glownyTekst}; sesje: {string.Join(", ", lista)}";
+        }
+        catch (COMException e) when (e.HResult == HResultBrakUrzadzeniaAudio)
+        {
+            return "brak domyślnego urządzenia audio";
+        }
+        catch (Exception e)
+        {
+            return $"błąd odczytu sesji audio: {e.Message}";
+        }
+    }
+
+    static string NazwaProcesuAudio(uint pid, string? wyswietlana)
+    {
+        if (pid > 0)
+        {
+            try
+            {
+                using var p = Process.GetProcessById((int)pid);
+                return $"{p.ProcessName} (PID {pid})";
+            }
+            catch
+            {
+                // proces zdążył się zakończyć
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(wyswietlana) && !wyswietlana.StartsWith('@'))
+            return pid > 0 ? $"{wyswietlana} (PID {pid})" : wyswietlana;
+        return pid > 0 ? $"PID {pid}" : "nieznany proces";
+    }
+
+    // ------------------------------------------------------------------ 10. SystemExecutionState + powercfg /requests
     public static (bool blokada, string? blad) OdczytajBlokadeSystemu()
     {
         var status = CallNtPowerInformation(
@@ -616,6 +787,70 @@ public sealed class Sygnaly
         if (status != 0)
             return (true, $"zasilanie (0x{status:X8})");
         return ((stan & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)) != 0, null);
+    }
+
+    /// <summary>
+    /// Uruchamia `powercfg /requests` z limitem 5 s (wywoływane poza wątkiem pętli węzła, raz przy pojawieniu się blokady).
+    /// </summary>
+    public static (bool Sukces, List<string> Wpisy, string? Blad) PobierzPowercfgRequests()
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("powercfg.exe", "/requests")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            if (p is null)
+                return (false, new List<string>(), "nie udało się uruchomić powercfg.exe");
+
+            var stdoutTask = WczytajWszystkieBajtyAsync(p.StandardOutput.BaseStream);
+            var stderrTask = WczytajWszystkieBajtyAsync(p.StandardError.BaseStream);
+
+            if (!p.WaitForExit(5000))
+            {
+                try { p.Kill(entireProcessTree: true); } catch { /* ignoruj */ }
+                return (false, new List<string>(), "przekroczono limit 5 s");
+            }
+
+            Task.WaitAll(new Task[] { stdoutTask, stderrTask }, 1000);
+            var wyjscie = DekodujOem(stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : Array.Empty<byte>());
+            var bladTekst = DekodujOem(stderrTask.IsCompletedSuccessfully ? stderrTask.Result : Array.Empty<byte>()).Trim();
+
+            if (p.ExitCode != 0)
+            {
+                var szczegol = !string.IsNullOrWhiteSpace(bladTekst) ? bladTekst : wyjscie.Trim();
+                return (false, new List<string>(), $"kod {p.ExitCode}: {szczegol}");
+            }
+
+            return (true, SledzenieDziennikaWezla.ParsujPowercfgRequests(wyjscie), null);
+        }
+        catch (Exception e)
+        {
+            return (false, new List<string>(), e.Message);
+        }
+    }
+
+    static async Task<byte[]> WczytajWszystkieBajtyAsync(Stream strumien)
+    {
+        using var ms = new MemoryStream();
+        await strumien.CopyToAsync(ms);
+        return ms.ToArray();
+    }
+
+    static string DekodujOem(byte[] bajty)
+    {
+        if (bajty.Length == 0) return "";
+        const uint CP_OEMCP = 1;
+        var liczbaZnakow = MultiByteToWideChar(CP_OEMCP, 0, bajty, bajty.Length, null, 0);
+        if (liczbaZnakow <= 0)
+            return Encoding.UTF8.GetString(bajty);
+
+        var znaki = new char[liczbaZnakow];
+        var wynik = MultiByteToWideChar(CP_OEMCP, 0, bajty, bajty.Length, znaki, znaki.Length);
+        return wynik > 0 ? new string(znaki, 0, wynik) : Encoding.UTF8.GetString(bajty);
     }
 
     // ------------------------------------------------------------------ P/Invoke
@@ -687,4 +922,13 @@ public sealed class Sygnaly
         uint inputBufferLength,
         out uint outputBuffer,
         uint outputBufferLength);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern int MultiByteToWideChar(
+        uint codePage,
+        uint dwFlags,
+        byte[] lpMultiByteStr,
+        int cbMultiByte,
+        [Out] char[]? lpWideCharStr,
+        int cchWideChar);
 }

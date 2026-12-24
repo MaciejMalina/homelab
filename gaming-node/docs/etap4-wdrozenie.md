@@ -34,3 +34,6 @@ Transkrypcja przez kolejkę na CPU serwera; Whisper na GPU z zadania harmonogram
 ## Uwagi z testów
 - Agent przejmuje sesję węzła dopiero po dwóch wykryciach wejścia w ciągu 60 s (pojedyncze drgnięcie nie liczy się).
 - Otwarte połączenie SSH do PC zeruje odliczanie (tak ma być). Przy testach pytać agenta tylko przez API, nie sprawdzać portu 22.
+
+## Dziennik węzła
+Na PC: `C:\JarvisAgent\logi\wezel-RRRR-MM-DD.log` (blokady z nazwą programu lub urządzenia, resety licznika, źródło wejścia). Pliki starsze niż 14 dni agent sam kasuje (`Wezel.DniLogow`).

@@ -21,12 +21,17 @@ public sealed class WezelUsluga : IDisposable
     readonly KonfiguracjaWezla cfg;
     readonly Sygnaly sygnaly;
     readonly Wezel wezel;
+    readonly PlikDziennika dziennik;
+    readonly SledzenieDziennikaWezla sledzenie;
+    readonly NasluchWejscia nasluchWejscia;
     readonly object blokada = new();
     readonly AutoResetEvent budzik = new(false);
     readonly Thread watek;
     volatile bool zakonczono;
     bool uruchomiono;
     bool trzymamZasilanie;
+    long poprzedniNumerRawInput;
+    int powercfgWTrakcie;
 
     static string PlikStanu => Path.Combine(Konfiguracja.Katalog, "wezel-stan.json");
 
@@ -37,8 +42,12 @@ public sealed class WezelUsluga : IDisposable
         this.cfg = cfg;
         sygnaly = new Sygnaly(cfg);
         var trwaly = WczytajStan();
+        var czasStartu = DateTime.UtcNow;
         var czasStartuSystemu = TimeSpan.FromMilliseconds(Environment.TickCount64);
-        wezel = new Wezel(cfg, DateTime.UtcNow, czasStartuSystemu, trwaly.TrybGry, trwaly.Wlaczony);
+        wezel = new Wezel(cfg, czasStartu, czasStartuSystemu, trwaly.TrybGry, trwaly.Wlaczony);
+        dziennik = new PlikDziennika(Path.Combine(Konfiguracja.Katalog, "logi"), cfg.DniLogow);
+        sledzenie = new SledzenieDziennikaWezla(czasStartu);
+        nasluchWejscia = new NasluchWejscia();
         watek = new Thread(Petla) { IsBackground = true, Name = "Wezel" };
     }
 
@@ -46,7 +55,10 @@ public sealed class WezelUsluga : IDisposable
     {
         if (uruchomiono) return;
         uruchomiono = true;
+        dziennik.PosprzatajStare();
+        nasluchWejscia.Start();
         Log.Zapisz($"Węzeł: start (stan={Wezel.StanTekst(wezel.Stan)}, sesja={Wezel.SesjaTekst(wezel.Sesja)}, naSucho={cfg.NaSucho}, wlaczony={wezel.Wlaczony}, trybGry={wezel.TrybGry})");
+        dziennik.Zapisz($"start węzła: stan={Wezel.StanTekst(wezel.Stan)}, sesja={Wezel.SesjaTekst(wezel.Sesja)}, naSucho={cfg.NaSucho}, wlaczony={wezel.Wlaczony}, trybGry={wezel.TrybGry}, minutyDoUspienia={cfg.MinutyDoUspienia}, poBezczynnosci={cfg.PoBezczynnosci}, dniLogow={cfg.DniLogow}");
         watek.Start();
     }
 
@@ -67,6 +79,7 @@ public sealed class WezelUsluga : IDisposable
         }
         ZapiszStan(doZapisu);
         Log.Zapisz($"Węzeł: zmiana trybu (trybGry={doZapisu.TrybGry}, wlaczony={doZapisu.Wlaczony})");
+        dziennik.Zapisz($"zmiana trybu: trybGry={doZapisu.TrybGry}, wlaczony={doZapisu.Wlaczony}");
         budzik.Set();
         return raport;
     }
@@ -75,11 +88,16 @@ public sealed class WezelUsluga : IDisposable
     {
         WynikObudzenia wynik;
         RaportWezla raport;
+        StanWezla stanPo;
+        SesjaWezla sesjaPo;
         lock (blokada)
         {
             wynik = wezel.Obudzil(DateTime.UtcNow, zrodlo);
             raport = wezel.Raport();
+            stanPo = wezel.Stan;
+            sesjaPo = wezel.Sesja;
         }
+        dziennik.Zapisz(SledzenieDziennikaWezla.FormatujObudzil(zrodlo, wynik, stanPo, sesjaPo));
         if (!wynik.Przyjeto)
         {
             Log.Zapisz($"Węzeł: odrzucono obudzil ({zrodlo ?? "brak"}): {wynik.Powod}");
@@ -123,17 +141,24 @@ public sealed class WezelUsluga : IDisposable
             trzymamZasilanie = false;
         }
 
+        MigawkaSygnalow migawka;
         DecyzjaWezla decyzja;
+        RaportWezla raport;
         StanWezla poprzedniStan;
+        SesjaWezla poprzedniaSesja;
+        var odNumeruRaw = poprzedniNumerRawInput;
         try
         {
             var (blokadaSystemu, bladBlokady) = Sygnaly.OdczytajBlokadeSystemu();
-            var migawka = sygnaly.Odczytaj(DateTime.UtcNow, blokadaSystemu, bladBlokady);
+            migawka = sygnaly.Odczytaj(DateTime.UtcNow, blokadaSystemu, bladBlokady);
+            poprzedniNumerRawInput = nasluchWejscia.AktualnyNumer;
 
             lock (blokada)
             {
                 poprzedniStan = wezel.Stan;
+                poprzedniaSesja = wezel.Sesja;
                 decyzja = wezel.Krok(migawka);
+                raport = wezel.Raport();
             }
         }
         catch
@@ -145,6 +170,27 @@ public sealed class WezelUsluga : IDisposable
 
         // Zarządzanie blokadą uśpienia (w stanie wolny poza trybem na sucho)
         UstawTrzymanieZasilania(decyzja.TrzymajZasilanie && !cfg.NaSucho);
+
+        var zrodla = new ZrodlaSzczegolow
+        {
+            Llm = () => sygnaly.SzczegolyLlm(),
+            Ssh = Sygnaly.SzczegolySsh,
+            Pobieranie = () => sygnaly.SzczegolyPobierania(),
+            Dzwiek = Sygnaly.SzczegolyAudio,
+            PoPojawieniuBlokadySystemu = UruchomPowercfgWTle,
+            BladOdczytu = nazwa => sygnaly.KomunikatBledu(nazwa),
+            WejscieUzytkownika = () => OpiszWejscieUzytkownika(odNumeruRaw),
+        };
+        var wpisyDziennika = sledzenie.PrzetworzTick(
+            migawka,
+            poprzedniStan,
+            poprzedniaSesja,
+            decyzja,
+            raport,
+            cfg.PoBezczynnosci,
+            zrodla);
+        if (wpisyDziennika.Count > 0)
+            dziennik.ZapiszWiele(wpisyDziennika);
 
         if (decyzja.Wybudzono)
             Log.Zapisz("Węzeł: wykryto wybudzenie — sesja właściciela, okno przejęcia 10 min");
@@ -158,6 +204,54 @@ public sealed class WezelUsluga : IDisposable
         if (decyzja.ZatrzymajLlm) ZatrzymajLlm();
         if (decyzja.UruchomLlm) UruchomLlm();
         if (decyzja.Uspij) UspijKomputer();
+    }
+
+    string OpiszWejscieUzytkownika(long odNumeruRaw)
+    {
+        var zdarzenia = nasluchWejscia.PobierzOd(odNumeruRaw, zapasoweOdUtc: DateTime.UtcNow - TimeSpan.FromSeconds(1));
+        if (zdarzenia.Count > 0)
+        {
+            var maksNumer = zdarzenia[^1].Numer;
+            if (maksNumer > poprzedniNumerRawInput) poprzedniNumerRawInput = maksNumer;
+        }
+        return SledzenieDziennikaWezla.FormatujZdarzeniaWejscia(
+            zdarzenia,
+            sygnaly.OstatnieWejscieZLastInput,
+            sygnaly.OstatnieZmienionePady,
+            nasluchWejscia.Blad);
+    }
+
+    void UruchomPowercfgWTle()
+    {
+        if (Interlocked.CompareExchange(ref powercfgWTrakcie, 1, 0) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var (sukces, wpisy, blad) = Sygnaly.PobierzPowercfgRequests();
+                if (!sukces)
+                {
+                    dziennik.Zapisz($"powercfg /requests: błąd ({blad})");
+                }
+                else if (wpisy.Count == 0)
+                {
+                    dziennik.Zapisz("powercfg /requests: brak wpisów (żądanie już zwolnione albo nienazwane przez system)");
+                }
+                else
+                {
+                    foreach (var wpis in wpisy)
+                        dziennik.Zapisz($"powercfg /requests: {wpis}");
+                }
+            }
+            catch (Exception e)
+            {
+                dziennik.Zapisz($"powercfg /requests: wyjątek ({e.Message})");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref powercfgWTrakcie, 0);
+            }
+        });
     }
 
     void UstawTrzymanieZasilania(bool trzymaj)
@@ -187,10 +281,12 @@ public sealed class WezelUsluga : IDisposable
         if (cfg.NaSucho)
         {
             Log.Zapisz($"Węzeł: na sucho: zatrzymałbym {cfg.ZadanieLlm}");
+            dziennik.Zapisz($"LLM: na sucho — zatrzymałbym {cfg.ZadanieLlm}");
             return;
         }
 
         Log.Zapisz($"Węzeł: zatrzymuję {cfg.ZadanieLlm}");
+        dziennik.Zapisz($"LLM: zatrzymuję {cfg.ZadanieLlm}");
         UruchomSchtasks($"/End /TN \"{cfg.ZadanieLlm}\"");
 
         var zabite = 0;
@@ -217,10 +313,12 @@ public sealed class WezelUsluga : IDisposable
         if (cfg.NaSucho)
         {
             Log.Zapisz($"Węzeł: na sucho: uruchomiłbym {cfg.ZadanieLlm}");
+            dziennik.Zapisz($"LLM: na sucho — uruchomiłbym {cfg.ZadanieLlm}");
             return;
         }
 
         Log.Zapisz($"Węzeł: wznawiam {cfg.ZadanieLlm}");
+        dziennik.Zapisz($"LLM: wznawiam {cfg.ZadanieLlm}");
         UruchomSchtasks($"/Run /TN \"{cfg.ZadanieLlm}\"");
     }
 
@@ -310,6 +408,7 @@ public sealed class WezelUsluga : IDisposable
         budzik.Set();
         if (uruchomiono && watek.IsAlive)
             watek.Join(2000);
+        nasluchWejscia.Dispose();
         budzik.Dispose();
     }
 

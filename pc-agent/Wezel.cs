@@ -25,6 +25,8 @@ public sealed class KonfiguracjaWezla
     };
     public List<string> ProcesyGier { get; set; } = new();
     public string ZadanieLlm { get; set; } = "llama-server";
+    /// <summary>Ile dni trzymać pliki dziennika węzła (logi/wezel-RRRR-MM-DD.log); domyślnie 14, min 1.</summary>
+    public int DniLogow { get; set; } = 14;
 
     public void UzupelnijDomyslne()
     {
@@ -35,6 +37,7 @@ public sealed class KonfiguracjaWezla
         if (string.IsNullOrWhiteSpace(ZadanieLlm)) ZadanieLlm = "llama-server";
         if (MinutyDoUspienia < 1) MinutyDoUspienia = 20;
         if (MinutyPoGrze < 0) MinutyPoGrze = 5;
+        if (DniLogow < 1) DniLogow = 14;
     }
 }
 
