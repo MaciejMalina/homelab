@@ -124,8 +124,11 @@ public sealed class Wezel
     public static readonly TimeSpan OknoStartuSystemu = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan OknoPrzejecia = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan TolerancjaWejsciaPoWybudzeniu = TimeSpan.FromSeconds(15);
+    /// <summary>Wejście liczy się dopiero, gdy powtórzy się w tym oknie (pojedyncze drgnięcie myszy to nie właściciel).</summary>
+    public static readonly TimeSpan OknoPotwierdzeniaWejscia = TimeSpan.FromSeconds(60);
 
     readonly KonfiguracjaWezla cfg;
+    DateTime? niepotwierdzoneWejscie;
 
     StanWezla stan = StanWezla.Praca;
     SesjaWezla sesja = SesjaWezla.Wlasciciel;
@@ -235,6 +238,7 @@ public sealed class Wezel
             poczatekBezczynnosciDoUspienia = null;
             doUspieniaS = null;
             ostatniSygnalGry = null;
+            niepotwierdzoneWejscie = null;
         }
         ostatniTick = m.Czas;
 
@@ -242,8 +246,15 @@ public sealed class Wezel
         llmDziala = m.LlmDziala;
         llmZajety = m.LlmZajety;
 
-        // Wejście właściciela
+        // Wejście właściciela: dopiero drugie wykrycie w oknie potwierdzenia
+        var potwierdzone = false;
         if (m.WykrytoWejscie)
+        {
+            potwierdzone = niepotwierdzoneWejscie is DateTime pierwsze && m.Czas - pierwsze <= OknoPotwierdzeniaWejscia;
+            niepotwierdzoneWejscie = m.Czas;
+        }
+
+        if (potwierdzone)
         {
             if (sesja == SesjaWezla.Wezel)
             {

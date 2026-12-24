@@ -113,12 +113,14 @@ Test("Tolerancja 15 s po wybudzeniu vs wejście po 15 s blokuje przejęcie", () 
 {
     // Wejście w 10. sekundzie (<= 15 s) NIE blokuje przejęcia
     var w1 = NowyWezel(odStartu: TimeSpan.FromSeconds(20));
+    w1.Krok(MigawkaSygnalow.Pusta(t0 + TimeSpan.FromSeconds(7)) with { WykrytoWejscie = true });
     w1.Krok(MigawkaSygnalow.Pusta(t0 + TimeSpan.FromSeconds(10)) with { WykrytoWejscie = true });
     var r1 = w1.Obudzil(t0 + TimeSpan.FromSeconds(20), "wol");
     Asert(r1.Przyjeto, $"wejście w 15 s tolerancji nie powinno blokować: {r1.Powod}");
 
     // Wejście w 16. sekundzie (> 15 s) BLOKUJE przejęcie
     var w2 = NowyWezel(odStartu: TimeSpan.FromSeconds(20));
+    w2.Krok(MigawkaSygnalow.Pusta(t0 + TimeSpan.FromSeconds(13)) with { WykrytoWejscie = true });
     w2.Krok(MigawkaSygnalow.Pusta(t0 + TimeSpan.FromSeconds(16)) with { WykrytoWejscie = true });
     var r2 = w2.Obudzil(t0 + TimeSpan.FromSeconds(20), "wol");
     Asert(!r2.Przyjeto, "wejście po 15 s powinno zablokować przejęcie");
@@ -138,7 +140,8 @@ Test("Wejście właściciela w sesji węzła → praca na stałe (do kolejnego w
     var w = NowyWezel(odStartu: TimeSpan.FromSeconds(20));
     Asert(w.Obudzil(t0 + TimeSpan.FromSeconds(5), "wol").Przyjeto, "przejęcie");
 
-    var d = w.Krok(MigawkaSygnalow.Pusta(t0 + TimeSpan.FromSeconds(8)) with { WykrytoWejscie = true });
+    w.Krok(MigawkaSygnalow.Pusta(t0 + TimeSpan.FromSeconds(8)) with { WykrytoWejscie = true });
+    var d = w.Krok(MigawkaSygnalow.Pusta(t0 + TimeSpan.FromSeconds(11)) with { WykrytoWejscie = true });
     AsertRowne(StanWezla.Praca, d.Stan, "natychmiast wraca do pracy");
     AsertRowne(SesjaWezla.Wlasciciel, d.Sesja, "sesja właściciela");
     Asert(!d.TrzymajZasilanie, "zdejmuje blokadę zasilania");
@@ -146,6 +149,21 @@ Test("Wejście właściciela w sesji węzła → praca na stałe (do kolejnego w
     // Kolejne obudzil przed następnym uśpieniem musi być odrzucone
     var r2 = w.Obudzil(t0 + TimeSpan.FromSeconds(30), "wol");
     Asert(!r2.Przyjeto, "nie wolno ponownie przejąć sesji po wejściu właściciela");
+});
+
+Test("Pojedyncze drgnięcie myszy nie przejmuje sesji węzła", () =>
+{
+    var w = NowyWezel(odStartu: TimeSpan.FromSeconds(20));
+    Asert(w.Obudzil(t0 + TimeSpan.FromSeconds(5), "wol").Przyjeto, "przejęcie");
+
+    var d = w.Krok(MigawkaSygnalow.Pusta(t0 + TimeSpan.FromSeconds(8)) with { WykrytoWejscie = true });
+    AsertRowne(StanWezla.Wolny, d.Stan, "jedno zdarzenie nie przejmuje");
+
+    // Drugie, ale dopiero po oknie potwierdzenia, to nadal pojedyncze drgnięcie
+    var t = t0 + TimeSpan.FromSeconds(8);
+    Przewin(w, ref t, TimeSpan.FromSeconds(90));
+    d = w.Krok(MigawkaSygnalow.Pusta(t + TimeSpan.FromSeconds(3)) with { WykrytoWejscie = true });
+    AsertRowne(StanWezla.Wolny, d.Stan, "rzadkie drgnięcia nie przejmują");
 });
 
 Test("Gra zatrzymuje LLM i wznawia po 5 min (gdy działał przed grą)", () =>
