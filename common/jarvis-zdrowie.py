@@ -13,15 +13,21 @@ Zasady (decyzje 2026-11-20):
   - WYJATKI (Nextcloud + bazy, AdGuard + NPM, Vaultwarden, Paperless + paperless-gpt) — bez aktualizacji, w raporcie
     tylko „jest nowa wersja” (porównanie skrótu w rejestrze, bez pobierania)
   - obraz jarvis-rollback/<kontener>:prev jest usuwany ROLLBACK_DNI (14) dni po otagowaniu (2026-11-30)
+  - po aktualizacjach sprząta także cache buildera (`docker builder prune -f --filter until=168h`) oraz stare,
+    nieużywane tagi obrazów po NIEUZYWANE_DNI (14) dniach (tylko gdy obraz nie jest używany przez żaden kontener,
+    nie jest rollbackiem jarvis-rollback/ i w tym samym repo istnieje nowszy obraz o innym id — najnowszy obraz w repo
+    nigdy nie jest usuwany)
   - przed aktualizacją stary obraz dostaje tag jarvis-rollback/<kontener>:prev; jeśli kontener w CZEKAJ_S nie jest
     zdrowy (healthy albo działa stabilnie STABILNY_S bez restartów) — wraca na stary obraz
   - kontenery w sieci innego (network_mode: container:, np. qbittorrent przez gluetun) są odtwarzane, gdy ich
     „gospodarz” dostał nowy kontener
   - na serwerze na czas pracy plik /run/jarvis-no-shutdown blokuje idle-shutdown
 """
+from datetime import date, datetime, timezone
 import glob
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -65,6 +71,8 @@ DYSKI = ["/", "/mnt/data"]
 SPRAWDZ = "--sprawdz" in sys.argv
 ROLLBACK_DNI = 14                                   # ile dni trzymać obraz jarvis-rollback/<kontener>:prev
 ROLLBACK_PLIK = "/var/lib/jarvis/rollback-daty.json"
+NIEUZYWANE_DNI = 14                                 # ile dni trzymać nieużywany stary tag obrazu przed docker rmi
+NIEUZYWANE_PLIK = "/var/lib/jarvis/nieuzywane-obrazy.json"
 
 
 def log(m):
@@ -223,6 +231,133 @@ def sprzataj_rollbacki(nowe):
     return usuniete
 
 
+def _czas_iso(s):
+    """Parsuje datę ISO z Dockera (także z nanosekundami i sufiksami Z / offsetem) do aware datetime."""
+    s = (s or "").strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    m = re.match(r"^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d+))?(.*)$", s)
+    if m:
+        baza, ulamek, strefa = m.groups()
+        if ulamek:
+            baza += "." + ulamek[:6].ljust(6, "0")
+        s = baza + strefa
+    dt = datetime.fromisoformat(s)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def obrazy_do_usuniecia(obrazy, uzywane, daty, dzis):
+    """Wyznacza stare, nieużywane tagi obrazów do usunięcia po NIEUZYWANE_DNI dniach.
+
+    obrazy: lista {"ref": "repo:tag", "repo": "repo", "id": "sha256:..", "utworzony": "ISO"}
+    uzywane: zbiór id obrazów używanych przez jakikolwiek kontener (także zatrzymany)
+    daty: {ref: "YYYY-MM-DD"} od kiedy ref jest kandydatem
+    dzis: bieżąca data "YYYY-MM-DD"
+    Zwraca: (posortowana lista ref do usunięcia, nowy słownik daty).
+    """
+    dzis_str = dzis.isoformat() if isinstance(dzis, date) else str(dzis)
+    dzis_d = date.fromisoformat(dzis_str)
+    uzywane_zbior = set(uzywane)
+
+    czyste = []
+    po_repo = {}
+    for obr in obrazy:
+        ref = obr.get("ref") or ""
+        repo = obr.get("repo") or ""
+        obr_id = obr.get("id") or ""
+        if not ref or not repo or not obr_id or "<none>" in ref or repo == "<none>":
+            continue
+        czas = _czas_iso(obr.get("utworzony"))
+        wpis = (ref, repo, obr_id, czas)
+        czyste.append(wpis)
+        po_repo.setdefault(repo, []).append((obr_id, czas))
+
+    nowe_daty = {}
+    do_usuniecia = set()
+    for ref, repo, obr_id, czas in czyste:
+        if obr_id in uzywane_zbior or repo.startswith("jarvis-rollback/"):
+            continue
+        jest_nowszy = any(inny_id != obr_id and inny_czas > czas for inny_id, inny_czas in po_repo[repo])
+        if not jest_nowszy:
+            continue
+        od = daty.get(ref, dzis_str)
+        try:
+            od_d = date.fromisoformat(od)
+        except (TypeError, ValueError):
+            od, od_d = dzis_str, dzis_d
+        nowe_daty[ref] = od
+        if (dzis_d - od_d).days >= NIEUZYWANE_DNI:
+            do_usuniecia.add(ref)
+
+    return sorted(do_usuniecia), nowe_daty
+
+
+def sprzataj_nieuzywane_obrazy():
+    """Usuwa stare, nieużywane tagi obrazów po NIEUZYWANE_DNI dniach (stan w NIEUZYWANE_PLIK)."""
+    rc, ids_out, err = sh("docker", "ps", "-aq", "--no-trunc", timeout=60)
+    if rc != 0:
+        log(f"nieużywane obrazy: docker ps nie działa: {err[-120:]}")
+        return []
+    uzywane = set()
+    ids = ids_out.split()
+    if ids:
+        rc, out, err = sh("docker", "inspect", "-f", "{{.Image}}", *ids, timeout=120)
+        if rc != 0:
+            log(f"nieużywane obrazy: docker inspect kontenerów nie działa: {err[-120:]}")
+            return []
+        uzywane = {l.strip() for l in out.splitlines() if l.strip()}
+
+    rc, img_ids_out, err = sh("docker", "image", "ls", "-q", "--no-trunc", timeout=60)
+    if rc != 0:
+        log(f"nieużywane obrazy: docker image ls nie działa: {err[-120:]}")
+        return []
+    img_ids = list(dict.fromkeys(img_ids_out.split()))
+    obrazy = []
+    if img_ids:
+        rc, out, err = sh("docker", "image", "inspect", *img_ids, timeout=120)
+        if rc != 0:
+            log(f"nieużywane obrazy: docker image inspect nie działa: {err[-120:]}")
+            return []
+        try:
+            dane_obr = json.loads(out or "[]")
+        except json.JSONDecodeError as e:
+            log(f"nieużywane obrazy: zły JSON z docker image inspect: {e}")
+            return []
+        for img in dane_obr:
+            obr_id = img.get("Id") or ""
+            utworzony = img.get("Created") or ""
+            for ref in img.get("RepoTags") or []:
+                if not ref or "<none>" in ref or ":" not in ref:
+                    continue
+                repo = ref.rsplit(":", 1)[0]
+                obrazy.append({"ref": ref, "repo": repo, "id": obr_id, "utworzony": utworzony})
+
+    try:
+        with open(NIEUZYWANE_PLIK, encoding="utf-8") as f:
+            daty = json.load(f)
+        if not isinstance(daty, dict):
+            daty = {}
+    except (FileNotFoundError, json.JSONDecodeError):
+        daty = {}
+
+    dzis = time.strftime("%Y-%m-%d")
+    do_usuniecia, nowe_daty = obrazy_do_usuniecia(obrazy, uzywane, daty, dzis)
+    usuniete = []
+    for ref in do_usuniecia:
+        rc, _, err = sh("docker", "rmi", ref, timeout=120)
+        if rc == 0:
+            usuniete.append(ref)
+            nowe_daty.pop(ref, None)
+            log(f"{ref}: nieużywany tag obrazu starszy niż {NIEUZYWANE_DNI} dni — usunięty")
+        else:
+            log(f"{ref}: nie usunąłem nieużywanego obrazu: {err[-120:]}")
+
+    os.makedirs(os.path.dirname(NIEUZYWANE_PLIK), exist_ok=True)
+    with open(NIEUZYWANE_PLIK, "w", encoding="utf-8") as f:
+        json.dump(nowe_daty, f, indent=1)
+    return usuniete
+
+
 def aktualizacje():
     wynik = {"zaktualizowane": [], "wycofane": [], "nowe_wyjatki": [], "nowe": [], "lokalne": [], "bledy": [], "limit_hub": []}
     do_akt = {}   # projekt -> [(kontener, usluga, ref, stary_id)]
@@ -289,6 +424,10 @@ def aktualizacje():
                                       "stan": opis2 if ok2 else f"{opis2} {err2[-120:] if rc2 else ''}".strip()})
     if not SPRAWDZ:
         wynik["usuniete_rollbacki"] = sprzataj_rollbacki([n for lista in do_akt.values() for n, _, _, _ in lista])
+        sprzataj_nieuzywane_obrazy()
+        rc_b, _, err_b = sh("docker", "builder", "prune", "-f", "--filter", "until=168h", timeout=600)
+        if rc_b != 0:
+            log(f"docker builder prune nie działa: {err_b[-120:]}")
         rc, out, _ = sh("docker", "image", "prune", "-f", timeout=600)
         wynik["odzyskane"] = next((l.split(":", 1)[1].strip() for l in out.splitlines() if "reclaimed" in l.lower()), None)
     return wynik

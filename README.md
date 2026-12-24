@@ -46,6 +46,12 @@ działa, i jest kopią tego, co faktycznie chodzi na moich maszynach (bez sekret
 | `uptime-kuma/`, `led/` | Monitoring; sterownik LED (WLED) |
 | `secrets/` | Sekrety zaszyfrowane `sops` + `age` (klucz poza repo) |
 
+## Retencja
+
+`common/instaluj-retencje.sh` (`malinka|serwer [--odtworz] [--sprawdz]`) konfiguruje rotację logów Dockera (`json-file`, 10 MB × 3),
+`logrotate` dla logów backupu i zdrowia, czyszczenie cache `apt` (co 30 dni), a na serwerze także limit `journald` (300 MB).
+Cotygodniowy `common/jarvis-zdrowie.py` dodatkowo czyści cache buildera Dockera (>7 dni) i usuwa nieużywane starsze tagi obrazów po 14 dniach (z zachowaniem najnowszego w repo).
+
 ## Sekrety
 
 Żadnych haseł, tokenów ani kluczy w repo. Prawdziwe wartości leżą w plikach `.env` na maszynach (w repo są
