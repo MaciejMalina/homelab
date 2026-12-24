@@ -233,6 +233,13 @@ public sealed class WezelUsluga : IDisposable
         }
 
         ZwolnijZasilanie();
+        if (string.Equals(cfg.PoBezczynnosci, "wylacz", StringComparison.OrdinalIgnoreCase))
+        {
+            // 30 s na ewentualne "shutdown /a"
+            Log.Zapisz("Węzeł: wyłączam komputer");
+            using var p = Process.Start(new ProcessStartInfo("shutdown.exe", "/s /t 30") { CreateNoWindow = true, UseShellExecute = false });
+            return;
+        }
         Log.Zapisz("Węzeł: usypiam komputer");
         if (!SetSuspendState(false, false, false))
             Log.Zapisz($"Węzeł: SetSuspendState błąd {Marshal.GetLastWin32Error()}");

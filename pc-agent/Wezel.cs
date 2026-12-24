@@ -6,6 +6,8 @@ public sealed class KonfiguracjaWezla
     public bool NaSucho { get; set; } = true;
     public int MinutyDoUspienia { get; set; } = 20;
     public int MinutyPoGrze { get; set; } = 5;
+    /// <summary>Co zrobić po bezczynności w stanie wolny: "uspij" (S3) albo "wylacz" (S5).</summary>
+    public string PoBezczynnosci { get; set; } = "uspij";
     public List<int> IgnorowaneAppId { get; set; } = new() { 431960 };
     public List<string> FolderyGier { get; set; } = new()
     {
