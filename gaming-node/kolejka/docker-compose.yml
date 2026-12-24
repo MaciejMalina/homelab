@@ -1,0 +1,56 @@
+services:
+  kolejka:
+    build:
+      context: ..
+      dockerfile: kolejka/Dockerfile
+      target: serwer
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      TZ: Europe/Warsaw
+      PORT: ${PORT:-8097}
+      DATA_DIR: /dane
+      MEDIA_ROOT: /media
+      LOCK_SERWERA: /run/jarvis-locks/gaming-node-kolejka-serwer.lock
+    volumes:
+      - /run/jarvis-locks:/run/jarvis-locks
+      - kolejka_dane:/dane
+      - ${MEDIA_HOST_PATH:-./media}:/media
+
+  kolejka-cpu:
+    build:
+      context: ..
+      dockerfile: kolejka/Dockerfile
+      target: worker
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - kolejka
+    env_file:
+      - .env
+    environment:
+      TZ: Europe/Warsaw
+      KOLEJKA_URL: http://127.0.0.1:${PORT:-8097}
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3-turbo}
+      WHISPER_DEVICE: cpu
+      WHISPER_COMPUTE: ${WHISPER_COMPUTE:-int8}
+      CPU_WATKI: ${CPU_WATKI:-3}
+      OMP_NUM_THREADS: ${CPU_WATKI:-3}
+      MKL_NUM_THREADS: ${CPU_WATKI:-3}
+      HF_HOME: /cache
+      LOCK_PLIK: /run/jarvis-locks/gaming-node-kolejka.lock
+    volumes:
+      - kolejka_cache:/cache
+      - /run/jarvis-locks:/run/jarvis-locks
+
+volumes:
+  kolejka_dane:
+  kolejka_cache:
