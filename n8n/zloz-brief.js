@@ -310,13 +310,13 @@ if (!blad('Paperless nowe', pnw)) {
 
 // ---------- Ważne maile (24 h, etykiety AI: BIZNES / OSOBISTE) ----------
 const linieMaile = [];
-for (const [wezel, konto] of [['Maile ważne – macmalonet783', 'macmalonet783'], ['Maile ważne – maciejmalina19', 'maciejmalina19']]) {
+for (const [wezel, konto] of [['Maile ważne – konto1', 'konto1'], ['Maile ważne – konto2', 'konto2']]) {
   const r = dane(wezel);
   if (blad(wezel, r)) continue;
   for (const m of r) {
     if (!m || !m.id) continue;
     const od = String(m.From || m.from || '').replace(/\s*<[^>]+>$/, '').replace(/"/g, '') || '(nieznany)';
-    linieMaile.push(`• **${od}** — ${String(m.Subject || m.subject || '(bez tematu)')}`.slice(0, 160) + (konto === 'maciejmalina19' ? ' ²' : ''));
+    linieMaile.push(`• **${od}** — ${String(m.Subject || m.subject || '(bez tematu)')}`.slice(0, 160) + (konto === 'konto2' ? ' ²' : ''));
   }
 }
 
@@ -402,7 +402,7 @@ function pole(nazwa, linie) {
 }
 const fmtDzien = d => d.setLocale('pl').toFormat('cccc, d MMMM');
 const fields = [
-  pole('🌦️ Pogoda — Miasto', liniePogoda),
+  pole('🌦️ Pogoda', liniePogoda),
   pole(`📅 Dziś — ${fmtDzien(dzis)}`, linieDnia(dzis)),
   pole(`📅 Jutro — ${fmtDzien(jutro)}`, linieDnia(jutro)),
   pole('⚠️ Zadania po terminie', poTerminie.map(x => x.txt)),
@@ -444,7 +444,7 @@ return [{ json: {
     color: linieBackup.length || linieAwarie.some(l => l.includes('🔴')) ? 15158332
       : poTerminie.length || problemy.length || linieAwarie.length || doZaplaty.some(x => x.t < dzis) ? 15105570 : 5793266,
     fields,
-    footer: { text: linieMaile.some(l => l.endsWith('²')) ? 'JARVIS • poranny brief • ² = maciejmalina19' : 'JARVIS • poranny brief' },
+    footer: { text: linieMaile.some(l => l.endsWith('²')) ? 'JARVIS • poranny brief • ² = konto2' : 'JARVIS • poranny brief' },
     timestamp: now.toISO(),
   }],
   allowed_mentions: { users: [USER_ID] },

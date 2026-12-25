@@ -20,9 +20,11 @@ services:
       - "8088:80"
     volumes:
       - ./wled-panel/index.html:/usr/share/nginx/html/index.html:ro
-      - ./wled-panel/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./wled-panel/nginx.conf:/etc/nginx/templates/default.conf.template:ro
     environment:
       - TZ=Europe/Warsaw
+      - WLED_IP=${WLED_IP:?brak WLED_IP w .env}
+      - NGINX_ENVSUBST_FILTER=^WLED_IP$
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost/health"]
       interval: 60s

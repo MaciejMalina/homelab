@@ -344,7 +344,7 @@ dq ps --format '{{.Names}}' | grep -qiE 'mosquitto|mqtt|emqx' && chk OK IOT-MQTT
 dq ps --format '{{.Names}}' | grep -qiE 'homeassistant|hass' && chk OK IOT-HA "Home Assistant obecny" || chk INFO IOT-HA "Brak Home Assistant"
 dq ps --format '{{.Names}}' | grep -qi esphome && chk OK IOT-ESPHOME "ESPHome obecny"
 sub "Urządzenia w sieci LAN odpowiadające jak WLED (skan portu 80, /json/info)"
-printf '_(pominięte — uruchom ręcznie, jeśli chcesz: `for i in $(seq 1 254); do curl -m 1 -s http://192.168.X.$i/json/info | grep -o "\\"brand\\":\\"WLED\\"" && echo 192.168.X.$i; done`)_\n'
+printf '_(pominięte — uruchom ręcznie, jeśli chcesz: `for i in $(seq 1 254); do curl -m 1 -s http://192.0.2.$i/json/info | grep -o "\\"brand\\":\\"WLED\\"" && echo 192.0.2.$i; done`)_\n'
 
 # =============================================================================
 hdr "13. Wake-on-LAN i sterowanie serwerem"

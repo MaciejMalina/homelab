@@ -21,7 +21,7 @@ app = Flask(__name__)
 SERVER_IP = os.environ.get("SERVER_IP", "")
 SERVER_MAC = os.environ.get("SERVER_MAC", "")
 CHECK_PORT = int(os.environ.get("CHECK_PORT", "8096"))
-TARGET_URL = os.environ.get("TARGET_URL", "https://serwer.CHANGE-ME.ts.net:8096")
+TARGET_URL = os.environ.get("TARGET_URL", "")
 WOL_COOLDOWN_SECONDS = int(os.environ.get("WOL_COOLDOWN_SECONDS", "30"))
 CONNECT_TIMEOUT = 2.0
 

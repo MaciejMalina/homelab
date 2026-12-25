@@ -2,7 +2,7 @@
 #  Homepage — fragment do wklejenia w services.yaml
 # =============================================================================
 #  Podmień:
-#     192.0.2.60  -> IP ESP z WLED
+#     HOMEPAGE_VAR_WLED_IP w config/homepage.env -> IP ESP z WLED (np. 192.0.2.60)
 #     malinka:8088  -> host:port kontenera wled-panel
 #
 #  Dwa kafelki, bo robią różne rzeczy:
@@ -21,10 +21,10 @@
         icon: mdi-led-strip-variant
         href: http://malinka:8088/
         description: Salon — pasek RGB 12V na ESP8266
-        siteMonitor: http://192.0.2.60/json/info
+        siteMonitor: http://{{HOMEPAGE_VAR_WLED_IP}}/json/info
         widget:
           type: customapi
-          url: http://192.0.2.60/json
+          url: http://{{HOMEPAGE_VAR_WLED_IP}}/json
           refreshInterval: 5000
           display: list
           mappings:

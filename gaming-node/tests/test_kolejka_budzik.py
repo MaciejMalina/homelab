@@ -10,7 +10,7 @@ from pathlib import Path
 from kolejka.budzik import BudzikPC, KonfiguracjaBudzika, zbuduj_magic_packet
 from kolejka.rdzen import Kolejka, KonfiguracjaKolejki
 
-MAC_TESTOWY = "00:11:22:33:44:55"
+MAC_TESTOWY = "AA:BB:CC:DD:EE:FF"
 
 
 class ZegarBudzika:

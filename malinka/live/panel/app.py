@@ -109,8 +109,8 @@ SSH_USER = E("SERVER_SSH_USER", "jpower")
 SSH_KEY = E("SSH_KEY", "/ssh/id_rsa")
 KNOWN_HOSTS = os.path.join(DATA_DIR, "known_hosts")
 
-LAT = E("LAT", "50.0000")   # Miasto
-LON = E("LON", "20.0000")
+LAT = E("LAT", "")   # szerokość geograficzna (ustaw w .env)
+LON = E("LON", "")   # długość geograficzna (ustaw w .env)
 WAKE_MIN = float(E("WAKE_MIN", "2"))        # na ile minut budzi dotyk
 ALERT_MIN = float(E("ALERT_MIN", "30"))     # domyślnie tyle świeci ekran z alertem
 PANEL_TOKEN = E("PANEL_TOKEN", "")
@@ -177,6 +177,8 @@ cache = Cache()
 
 # --------------------------------------------------------------------------- źródła: Przegląd
 def pogoda():
+    if not LAT or not LON:
+        raise RuntimeError("brak LAT/LON w .env")
     q = urllib.parse.urlencode({
         "latitude": LAT, "longitude": LON, "timezone": "Europe/Warsaw", "forecast_days": 5,
         "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation,is_day",
@@ -199,6 +201,8 @@ def pogoda():
 
 def pogoda_szczegoly():
     """Widok po dotknięciu kafla pogody: bieżące, najbliższe 24 godziny i 7 dni. Czasy lokalne (Europe/Warsaw)."""
+    if not LAT or not LON:
+        raise RuntimeError("brak LAT/LON w .env")
     q = urllib.parse.urlencode({
         "latitude": LAT, "longitude": LON, "timezone": "Europe/Warsaw", "forecast_days": 7,
         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,weather_code,"

@@ -23,7 +23,7 @@ konflikcie portu 443 z 2026-08-27):
 tailscale serve --bg --https=10000 http://localhost:3001
 ```
 
-Dostęp: `https://malinka.<twój-tailnet>.ts.net:10000`
+Dostęp: `https://host.example.ts.net:10000`
 
 ## Co monitorować w pierwszej kolejności
 

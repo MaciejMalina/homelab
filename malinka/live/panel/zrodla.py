@@ -107,7 +107,7 @@ AGENT_TOKEN = E("AGENT_TOKEN", "")
 
 
 def lista_pc():
-    """PCS=gaming|http://<PC_IP>:8765|AA:BB:CC:DD:EE:FF;laptop|http://100.x.y.z:8765|"""
+    """PCS=gaming|http://<PC_IP>:8765|AA:BB:CC:DD:EE:FF;laptop|http://198.51.100.20:8765|"""
     out = []
     for wpis in (E("PCS", "") or "").split(";"):
         cz = [c.strip() for c in wpis.split("|")]
@@ -1066,7 +1066,7 @@ def kalendarz_pobierz():
 # w pamiec "geo") -> prognoza godzinowa Open-Meteo (do 16 dni, pamięć 1 h na punkt). Polskie „w Krakowie” próbujemy
 # też w mianowniku (Kraków). Nominatim: najwyżej 1 zapytanie na sekundę i własny User-Agent.
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
-_UA_GEO = {"User-Agent": "jarvis-panel/1.0 (domowy panel JARVIS; github.com/MaciejMalina)"}
+_UA_GEO = {"User-Agent": E("NOMINATIM_USER_AGENT", "jarvis-panel/1.0 (domowy panel JARVIS)")}
 ONLINE_RE = re.compile(r"https?://|teams|zoom|meet\.|online|discord|telefon", re.I)
 _geo_lock = threading.Lock()
 _pog_cache = {}

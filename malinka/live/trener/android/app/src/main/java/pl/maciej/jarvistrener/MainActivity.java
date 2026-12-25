@@ -118,7 +118,7 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Przyjmuje pełny URL HTTPS (np. https://nazwa.tailnet.ts.net:8444/) albo samą nazwę hosta
+     * Przyjmuje pełny URL HTTPS (np. https://host.example.ts.net:8444/) albo samą nazwę hosta
      * (dopisuje https:// i domyślny port :8444). Wymaga schematu https i niepustego hosta.
      */
     static String normalizujUrl(String raw) {
@@ -160,7 +160,7 @@ public class MainActivity extends Activity {
         EditText pole = new EditText(this);
         pole.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         pole.setSingleLine(true);
-        pole.setHint("https://nazwa.tailnet.ts.net:8444/");
+        pole.setHint("https://host.example.ts.net:8444/");
         if (tekstPoczatkowy != null && !tekstPoczatkowy.isEmpty()) {
             pole.setText(tekstPoczatkowy);
             pole.setSelection(tekstPoczatkowy.length());
@@ -191,7 +191,7 @@ public class MainActivity extends Activity {
         d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String wynik = normalizujUrl(pole.getText().toString());
             if (wynik == null) {
-                err.setText("Podaj poprawny adres HTTPS lub nazwę hosta (np. nazwa.tailnet.ts.net).");
+                err.setText("Podaj poprawny adres HTTPS lub nazwę hosta (np. host.example.ts.net).");
                 err.setVisibility(View.VISIBLE);
                 return;
             }

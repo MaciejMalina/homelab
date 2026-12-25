@@ -12,7 +12,8 @@ Zasady (decyzje 2026-11-20):
   - aktualizowane są kontenery z obrazów z rejestru; obrazy budowane lokalnie (build: / *:local) — pomijane
   - WYJATKI (Nextcloud + bazy, AdGuard + NPM, Vaultwarden, Paperless + paperless-gpt) — bez aktualizacji, w raporcie
     tylko „jest nowa wersja” (porównanie skrótu w rejestrze, bez pobierania)
-  - obraz jarvis-rollback/<kontener>:prev jest usuwany ROLLBACK_DNI (14) dni po otagowaniu (2026-11-30)
+  - obraz jarvis-rollback/<kontener>:prev jest usuwany ROLLBACK_DNI (7) dni po otagowaniu,
+    o ile kontener działa bez problemów (2026-12-25); inaczej obraz zostaje do następnego obiegu
   - po aktualizacjach sprząta także cache buildera (`docker builder prune -f --filter until=168h`) oraz stare,
     nieużywane tagi obrazów po NIEUZYWANE_DNI (14) dniach (tylko gdy obraz nie jest używany przez żaden kontener,
     nie jest rollbackiem jarvis-rollback/ i w tym samym repo istnieje nowszy obraz o innym id — najnowszy obraz w repo
@@ -69,7 +70,7 @@ LOCK = "/run/jarvis-no-shutdown"
 LOG = "/var/log/jarvis-zdrowie.log"
 DYSKI = ["/", "/mnt/data"]
 SPRAWDZ = "--sprawdz" in sys.argv
-ROLLBACK_DNI = 14                                   # ile dni trzymać obraz jarvis-rollback/<kontener>:prev
+ROLLBACK_DNI = 7                                    # ile dni trzymać obraz jarvis-rollback/<kontener>:prev
 ROLLBACK_PLIK = "/var/lib/jarvis/rollback-daty.json"
 NIEUZYWANE_DNI = 14                                 # ile dni trzymać nieużywany stary tag obrazu przed docker rmi
 NIEUZYWANE_PLIK = "/var/lib/jarvis/nieuzywane-obrazy.json"
@@ -200,6 +201,18 @@ def odtworz_zalezne():
 
 
 # ------------------------------------------------------------------ aktualizacje
+def ma_problemy(n):
+    """True, gdy kontener istnieje i nie działa poprawnie (wtedy jego rollback zostaje). Brak kontenera = usługa usunięta."""
+    rc, out, err = sh("docker", "inspect", "-f", "{{json .State}}|{{.RestartCount}}", n, timeout=30)
+    if rc != 0:
+        return "no such" not in err.lower()      # inny błąd Dockera: nie usuwamy na ślepo
+    stan, restarty = out.rsplit("|", 1)
+    stan = json.loads(stan)
+    zdrowie_k = (stan.get("Health") or {}).get("Status")
+    return (not stan.get("Running") or bool(stan.get("Restarting"))
+            or zdrowie_k not in (None, "healthy") or int(restarty) >= 3)
+
+
 def sprzataj_rollbacki(nowe):
     """Obrazy jarvis-rollback/<kontener>:prev trzymamy ROLLBACK_DNI od otagowania (data w ROLLBACK_PLIK).
     Docker nie zapisuje daty tagu, więc tag bez wpisu dostaje dzisiejszą datę (zegar startuje od pierwszego obiegu)."""
@@ -217,7 +230,10 @@ def sprzataj_rollbacki(nowe):
     usuniete = []
     for n in sorted(obecne):
         daty.setdefault(n, dzis)
-        if daty[n] < granica:
+        if daty[n] <= granica:                   # <=, bo obieg jest co 7 dni
+            if ma_problemy(n):
+                log(f"{n}: kontener ma problemy — obraz rollbacku zostaje")
+                continue
             rc, _, err = sh("docker", "rmi", f"jarvis-rollback/{n}:prev", timeout=120)
             if rc == 0:
                 usuniete.append(n)

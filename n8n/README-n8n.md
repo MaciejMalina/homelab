@@ -8,7 +8,7 @@
 
 ## 1. Serwer — n8n
 
-Pliki `*.json` i `zloz-brief.js` używają w URL-ach placeholderów `SERVER_TS_IP` i `PI_TS_IP` — po imporcie (albo przed nim) podmień je na prawdziwe adresy Tailscale serwera i malinki.
+Pliki `*.json` i `zloz-brief.js` używają placeholderów `SERVER_TS_IP`, `PI_TS_IP`, `LAT_TUTAJ`, `LON_TUTAJ` i `123456789012345678` (Discord `USER_ID`) — po imporcie (albo przed nim) podmień je na prawdziwe wartości.
 
 ```text
 1. Stary workflow „Przypomnienia” → Deactivate (ma ten sam path /reminders)
@@ -23,12 +23,12 @@ Pliki `*.json` i `zloz-brief.js` używają w URL-ach placeholderów `SERVER_TS_I
    - Publish
    - test (z malinki):  curl -X POST http://<SERVER_TS_IP>:5678/webhook/reminders
 3. Gmail (oba konta): utwórz etykietę  AI/Spam?
-   maciejmalina19: utwórz też  BIZNES, OSOBISTE, NEWSLETTER
+   konto2: utwórz też  BIZNES, OSOBISTE, NEWSLETTER
    (nazwy muszą się zgadzać ze stałą NAZWY w węzłach „Przypisz – …”)
 4. Import: serwer-maile-etykiety-ai.json
-   - łańcuch maciejmalina19: nowy credential Gmail OAuth2 dla tego konta (3 węzły Gmail)
+   - łańcuch konto2: nowy credential Gmail OAuth2 dla tego konta (3 węzły Gmail)
    - Publish
-5. Przejrzyj folder Spam w macmalonet783 — stary workflow wrzucał tam maile uznane przez AI za SPAM.
+5. Przejrzyj folder Spam w konto1 — stary workflow wrzucał tam maile uznane przez AI za SPAM.
 ```
 
 - **Glances:** obraz jest przypięty do 4.x (`serwer/live/monitoring/docker-compose.yml`). Glances 5 usunął `/api/4/` i zwraca dane opakowane w `data`, więc brief pokazuje wtedy „Glances dyski: 404” — przed aktualizacją trzeba przerobić „Złóż brief”, panel (`zrodla.py`) i widgety Homepage.
@@ -80,8 +80,8 @@ Sonarr i Radarr mają wbudowane powiadomienia: Settings → Connect → + → **
 | Węzeł | Co ustawić |
 |---|---|
 | Paperless pola / dokumenty / nowe | credential Header Auth `Authorization: Token …` (ten sam we wszystkich trzech) |
-| Pogoda | nic — Open-Meteo bez klucza, Miasto (50.000, 19.776) |
-| Maile ważne – macmalonet783 / – maciejmalina19 | credentiale Gmail danego konta; szuka `newer_than:1d (label:biznes OR label:osobiste)` |
+| Pogoda | nic — Open-Meteo bez klucza, Twoja lokalizacja (podmień `LAT_TUTAJ` / `LON_TUTAJ` w węźle Pogoda) |
+| Maile ważne – konto1 / – konto2 | credentiale Gmail danego konta; szuka `newer_than:1d (label:biznes OR label:osobiste)` |
 | Sonarr / Radarr | credential Header Auth: Name `X-Api-Key`, Value = API Key z Settings → General (osobny dla każdego) |
 | Kuma strona / Kuma stan | w Uptime Kumie: Strony statusów → Nowa strona statusu, slug **`brief`**, dodaj monitory, które mają działać 24/7 (malinka + backup). Monitorów serwera NIE dodawaj — serwer śpi, więc ciągle „padają” |
 
@@ -105,7 +105,7 @@ nie są już wypisywane jako zadania — trafiają do pola **📋 Listy** (liczb
 ## Kalendarz z Google zamiast Nextclouda (2026-11-22)
 
 Panel na malince czyta i zapisuje Kalendarz Google (konto serwisowe, klucz w `~/panel/data/google-sa.json`, poza gitem)
-i wystawia gotowy eksport ICS (wydarzenia z kalendarza macmalonet783 + „Święta w Polsce”, cykliczne już rozwinięte).
+i wystawia gotowy eksport ICS (wydarzenia z kalendarza konto1 + „Święta w Polsce”, cykliczne już rozwinięte).
 W workflow „poranny brief” w węźle **Kalendarz** (HTTP Request) zmień tylko:
 
 - URL: `http://<PI_TS_IP>:8084/api/kalendarz/ics`

@@ -243,9 +243,9 @@ class TestNotatkiTool(unittest.TestCase):
             os.environ.pop("SERVER_TS_IP", None)
             tools = Tools()
             self.assertEqual(tools.valves.nextcloud_url, "")
-        with patch.dict(os.environ, {"SERVER_TS_IP": "100.64.0.10"}, clear=False):
+        with patch.dict(os.environ, {"SERVER_TS_IP": "198.51.100.11"}, clear=False):
             tools = Tools()
-            self.assertEqual(tools.valves.nextcloud_url, "http://100.64.0.10:8081")
+            self.assertEqual(tools.valves.nextcloud_url, "http://198.51.100.11:8081")
         public_methods = sorted(
             name
             for name, _ in inspect.getmembers(tools, predicate=inspect.ismethod)

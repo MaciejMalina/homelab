@@ -15,4 +15,4 @@ restrict,command="/usr/local/bin/jarvis-power-agent.sh" ssh-ed25519 <KLUCZ_PUBLI
 
 # Opcjonalnie zawęź jeszcze, z którego adresu klucz działa (IP/tailnet malinki):
 #
-# restrict,from="192.168.1.X,100.64.0.0/10",command="/usr/local/bin/jarvis-power-agent.sh" ssh-ed25519 <KLUCZ_PUBLICZNY_BOTA> jarvis-bot
+# restrict,from="192.0.2.10,100.64.0.0/10",command="/usr/local/bin/jarvis-power-agent.sh" ssh-ed25519 <KLUCZ_PUBLICZNY_BOTA> jarvis-bot

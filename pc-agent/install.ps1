@@ -30,7 +30,7 @@ $PanelIp = @($PanelIp | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
 $cfgPath = Join-Path $Cel "agent.json"
 if (-not (Test-Path $cfgPath)) {
     if ($PanelIp.Count -eq 0) {
-        throw "Brak $cfgPath — przy pierwszej instalacji podaj adres(y) IP malinki przez -PanelIp (np. -PanelIp 192.0.2.10,100.x.y.z)."
+        throw "Brak $cfgPath — przy pierwszej instalacji podaj adres(y) IP malinki przez -PanelIp (np. -PanelIp 192.0.2.10,198.51.100.10)."
     }
     if (-not $Token) {
         $b = New-Object byte[] 24

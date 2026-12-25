@@ -19,6 +19,6 @@
 restrict,command="/usr/local/bin/jarvis-backup-agent.sh" ssh-ed25519 <KLUCZ_PUBLICZNY_SERWERA> jarvis-backup serwer->malinka
 
 # Opcjonalnie zawęź jeszcze, z którego adresu klucz w ogóle działa
-# (podmień 192.0.2.50 na IP serwera albo jego adres w tailnecie):
+# (podmień 192.0.2.11 na IP serwera albo jego adres w tailnecie):
 #
-# restrict,from="192.0.2.50,100.64.0.0/10",command="/usr/local/bin/jarvis-backup-agent.sh" ssh-ed25519 <KLUCZ_PUBLICZNY_SERWERA> jarvis-backup
+# restrict,from="192.0.2.11,100.64.0.0/10",command="/usr/local/bin/jarvis-backup-agent.sh" ssh-ed25519 <KLUCZ_PUBLICZNY_SERWERA> jarvis-backup

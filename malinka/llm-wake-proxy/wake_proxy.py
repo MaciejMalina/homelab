@@ -6,7 +6,7 @@ Działa na Raspberry Pi (tylko biblioteka standardowa, Python 3.8+).
 Klienci (OpenCode, Aider, Claude Code itp.) wskazują na to proxy zamiast na PC.
 
 Konfiguracja przez zmienne środowiskowe:
-  BACKEND_URL      adres serwera na PC, np. https://pc.tailnet.ts.net  (bez końcowego /)      [wymagane]
+  BACKEND_URL      adres serwera na PC, np. https://host.example.ts.net  (bez końcowego /)      [wymagane]
   PC_MAC           MAC PC do Wake-on-LAN, np. AA:BB:CC:DD:EE:FF                              [wymagane]
   API_KEY          klucz, który musi przyjść od klienta (Bearer lub x-api-key); bez klucza  [zalecane]
                    zapytanie jest odrzucane BEZ budzenia PC. Przekazywany dalej do backendu bez zmian.

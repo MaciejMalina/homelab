@@ -203,5 +203,42 @@ class TestSprzatajNieuzywaneObrazy(unittest.TestCase):
             self.assertEqual(zapisane, {"app/svc:fail": "2026-04-01"})
 
 
+class TestSprzatajRollbacki(unittest.TestCase):
+    """Rollback znika po 7 dniach, ale tylko gdy kontener działa poprawnie."""
+
+    def test_usuwa_po_tygodniu_tylko_bez_problemow(self):
+        stany = {
+            "dobry": (0, '{"Running": true, "Health": {"Status": "healthy"}}|0', ""),
+            "chory": (0, '{"Running": true, "Health": {"Status": "unhealthy"}}|0', ""),
+            "petla": (0, '{"Running": true}|5', ""),
+            "usuniety": (1, "", "Error: No such object: usuniety"),
+            "swiezy": (0, '{"Running": true}|0', ""),
+        }
+        rmi = []
+
+        def fake_sh(*cmd, **kwargs):
+            if cmd[:2] == ("docker", "images"):
+                return 0, "\n".join(f"jarvis-rollback/{n}" for n in stany), ""
+            if cmd[:2] == ("docker", "inspect"):
+                return stany[cmd[-1]]
+            if cmd[:2] == ("docker", "rmi"):
+                rmi.append(cmd[2].split("/")[1].split(":")[0])
+                return 0, "", ""
+            raise AssertionError(f"Nieoczekiwana komenda: {cmd}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stan = os.path.join(tmp, "rollback.json")
+            tydzien_temu = (zdrowie.date.today() - __import__("datetime").timedelta(days=7)).isoformat()
+            with open(stan, "w", encoding="utf-8") as f:
+                json.dump({n: tydzien_temu for n in stany if n != "swiezy"}, f)
+            with mock.patch.object(zdrowie, "ROLLBACK_PLIK", stan), \
+                 mock.patch.object(zdrowie, "sh", side_effect=fake_sh), \
+                 mock.patch.object(zdrowie, "log"):
+                usuniete = zdrowie.sprzataj_rollbacki([])
+
+        self.assertEqual(usuniete, ["dobry", "usuniety"])
+        self.assertEqual(rmi, ["dobry", "usuniety"])
+
+
 if __name__ == "__main__":
     unittest.main()
