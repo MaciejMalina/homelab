@@ -37,7 +37,7 @@ działa, i jest kopią tego, co faktycznie chodzi na moich maszynach (bez sekret
 
 | Folder | Zawartość |
 |---|---|
-| `malinka/live/` | Usługi na Raspberry Pi: `panel` (+ `android` — appka WebView), `jarvis-bot` (Discord), `todo`, `trener`, `homepage`, `adguardhome`, `npm`, `vaultwarden`, `esphome` (przedłużacze z ESP32), `olivetin`, `portainer`, `trot` |
+| `malinka/live/` | Usługi na Raspberry Pi: `panel` (+ `android` — appka WebView), `jarvis-bot` (Discord), `todo`, `trener`, `homepage`, `adguardhome`, `npm`, `vaultwarden`, `esphome` (przedłużacze z ESP32), `portainer`, `trot` |
 | `malinka/` | Backup nocny, `mail-notifier` (powiadomienia o ważnych mailach), `wake-gate`, hardening (fail2ban, log2ram), audyt |
 | `serwer/` | `idle-shutdown.sh`, `alerty-uslug.py` (Discord, gdy serwer działa, a usługa nie odpowiada), `cron/`, `systemd/` (WoL), backupy (restic, agent z forced command), `live/utorent` (Jellyfin + Sonarr/Radarr/qBittorrent przez gluetun), `live/paperless-gpt`, audyt |
 | `common/` | Wspólne dla obu maszyn: hardening SSH, SMART, unattended-upgrades, cotygodniowy raport zdrowia z automatyczną aktualizacją kontenerów i rollbackiem |
