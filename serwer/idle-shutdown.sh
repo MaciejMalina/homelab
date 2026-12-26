@@ -26,8 +26,9 @@ STAMP=/run/jarvis-last-activity             # /run = tmpfs, znika przy kazdym st
 
 # Porty opublikowane przez Dockera, ktore NIE oznaczaja uzytkownika:
 #  2375 docker-socket-proxy (Uptime Kuma), 8000 sterowanie gluetun,
-#  8888/8388 proxy gluetun (wylaczone), 32551 port torrentow, 61208 Glances (widget Homepage)
-IGNORE_PORTS="2375 8000 8888 8388 32551 61208"
+#  8888/8388 proxy gluetun (wylaczone), 32551 port torrentow, 61208 Glances (widget Homepage),
+#  8081 Nextcloud - klient na laptopie odpytuje co chwile, ocena w sekcji 2b
+IGNORE_PORTS="2375 8000 8888 8388 32551 61208 8081"
 # shellcheck disable=SC1091
 [ -r /etc/jarvis.env ] && . /etc/jarvis.env
 
@@ -45,6 +46,9 @@ fi
 GLUETUN=gluetun
 DL_MIN_KB=10240                             # >10 MB pobrane przez VPN w minute (~170 KB/s) = pobieranie (2026-10-28: 512 KB lapalo ruch zwrotny przy samym seedowaniu ~800 KB/s)
 VPN_STATE=/run/jarvis-idle-vpn-rx
+NEXTCLOUD=nextcloud
+NC_MIN_KB=10240                             # >10 MB przez siec Nextclouda w minute = trwa transfer pliku
+NC_STATE=/run/jarvis-idle-nc-bytes
 
 [ -f "$KILLSWITCH" ] && exit 0
 
@@ -102,6 +106,34 @@ if command -v conntrack >/dev/null; then
         if (index(porty, " " dport " ")) { print dport " z " src; exit }
       }')
     [ -n "$HIT" ] && aktywny "polaczenie z usluga: port $HIT"
+  fi
+fi
+
+# --- 2b) Nextcloud (2026-12-26) ----------------------------------------------
+# Samo polaczenie nie wystarcza: klient na komputerze sprawdza zmiany co ~30 s i trzymal serwer
+# cala noc. Liczymy zapytania z logu Nextclouda z ostatnich 3 min, BEZ cyklicznego odpytywania
+# klienta (mirall: PROPFIND, /ocs/, status, avatary). Wysylanie i pobieranie plikow przez klienta,
+# przegladarka, telefon i skrypty licza sie nadal. Zrodla: kontenery i LAN malinki nie, ale
+# brama sieci (172.x.0.1) tak - tak widac w logu ruch z zewnatrz.
+NC_HIT=$(docker logs "$NEXTCLOUD" --since 3m 2>/dev/null | PIP="${PI_IP:-}" awk -F'"' '
+  /^[0-9]/ {
+    split($1, a, " "); src = a[1]
+    if (src == ENVIRON["PIP"] || src ~ /^127\./) next
+    if (src ~ /^172\./ && src !~ /\.0\.1$/) next
+    split($2, r, " ")
+    if ($6 ~ /mirall\// && (r[1] == "PROPFIND" || r[2] ~ /^\/(ocs\/|status\.php|index\.php\/(204|avatar)|remote\.php\/dav\/avatars)/)) next
+    hit = r[1] " z " src
+  }
+  END { if (hit) print hit }')
+[ -n "$NC_HIT" ] && aktywny "Nextcloud: $NC_HIT"
+# Duzy plik trafia do logu dopiero po zakonczeniu - w trakcie widac go po ruchu kontenera.
+PID=$(docker inspect -f '{{.State.Pid}}' "$NEXTCLOUD" 2>/dev/null)
+if [ -n "$PID" ] && [ "$PID" != 0 ] && [ -r "/proc/$PID/net/dev" ]; then
+  BYTES=$(awk -F'[: ]+' '$2 ~ /^eth/ {s += $3 + $11} END {printf "%.0f", s}' "/proc/$PID/net/dev")
+  PREV=$(cat "$NC_STATE" 2>/dev/null)
+  echo "$BYTES" > "$NC_STATE"
+  if [ -n "$PREV" ] && [ "$BYTES" -ge "$PREV" ] && [ $(( (BYTES - PREV) / 1024 )) -gt "$NC_MIN_KB" ]; then
+    aktywny "Nextcloud: transfer $(( (BYTES - PREV) / 1024 / 1024 )) MB/min"
   fi
 fi
 
