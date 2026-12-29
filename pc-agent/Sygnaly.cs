@@ -330,7 +330,7 @@ public sealed class Sygnaly
         if (hr != 0) throw new InvalidOperationException($"SHQueryUserNotificationState zwrócił 0x{hr:X8}");
         return stan switch
         {
-            QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY => Environment.TickCount64 - startMs < RozruchMs ? null : "pełny ekran (zajęty)",
+            QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY => Environment.TickCount64 - startMs < RozruchMs ? null : Wezel.SygnalPelnyEkranZajety,
             QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN => "pełny ekran",
             QUERY_USER_NOTIFICATION_STATE.QUNS_PRESENTATION_MODE => "tryb prezentacji",
             _ => null,

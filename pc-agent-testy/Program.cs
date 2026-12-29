@@ -200,6 +200,29 @@ Test("Gra zatrzymuje LLM i wznawia po 5 min (gdy działał przed grą)", () =>
     Asert(dPo.UruchomLlm, "wznawia LLM po wyjściu z gry");
 });
 
+Test("Pełne okno bez wejścia to nie gra (ekran po starcie Windows)", () =>
+{
+    var w = NowyWezel();
+    var t = t0;
+    var d = Przewin(w, ref t, TimeSpan.FromMinutes(1),
+        c => MigawkaSygnalow.Pusta(c) with { SygnalyGry = new[] { Wezel.SygnalPelnyEkranZajety }, LlmDziala = true });
+    AsertRowne(StanWezla.Praca, d.Stan, "bez wejścia nie ma gry");
+    Asert(!d.ZatrzymajLlm, "LLM zostaje");
+});
+
+Test("Pełne okno z wejściem to gra, po 10 min ciszy przestaje nią być", () =>
+{
+    var w = NowyWezel(odStartu: TimeSpan.FromHours(1));
+    var t = t0 + TimeSpan.FromSeconds(3);
+    var okno = new[] { Wezel.SygnalPelnyEkranZajety };
+    var d = w.Krok(MigawkaSygnalow.Pusta(t) with { SygnalyGry = okno, WykrytoWejscie = true });
+    AsertRowne(StanWezla.Gra, d.Stan, "ktoś gra");
+    d = Przewin(w, ref t, TimeSpan.FromMinutes(9), c => MigawkaSygnalow.Pusta(c) with { SygnalyGry = okno });
+    AsertRowne(StanWezla.Gra, d.Stan, "przerwa krótsza niż 10 min");
+    d = Przewin(w, ref t, TimeSpan.FromMinutes(7), c => MigawkaSygnalow.Pusta(c) with { SygnalyGry = okno });
+    AsertRowne(StanWezla.Praca, d.Stan, "10 min ciszy i 5 min odstępu");
+});
+
 Test("Gra NIE wznawia LLM po wyjściu, jeśli LLM nie działał przed grą", () =>
 {
     var w = NowyWezel(odStartu: TimeSpan.FromHours(1));

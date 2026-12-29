@@ -130,7 +130,13 @@ public sealed class Wezel
     /// <summary>Wejście liczy się dopiero, gdy powtórzy się w tym oknie (pojedyncze drgnięcie myszy to nie właściciel).</summary>
     public static readonly TimeSpan OknoPotwierdzeniaWejscia = TimeSpan.FromSeconds(60);
 
+    /// <summary>Sygnał pełnoekranowego okna (nie D3D). Sam nie dowodzi gry: potrafi go dać ekran po starcie Windows.</summary>
+    public const string SygnalPelnyEkranZajety = "pełny ekran (zajęty)";
+    /// <summary>Tak długo po ostatnim wejściu (mysz/klawiatura/pad) pełne okno liczy się jako gra.</summary>
+    public static readonly TimeSpan OknoWejsciaDlaPelnegoEkranu = TimeSpan.FromMinutes(10);
+
     readonly KonfiguracjaWezla cfg;
+    DateTime? ostatnieWejscie;
     DateTime? niepotwierdzoneWejscie;
 
     StanWezla stan = StanWezla.Praca;
@@ -242,6 +248,7 @@ public sealed class Wezel
             doUspieniaS = null;
             ostatniSygnalGry = null;
             niepotwierdzoneWejscie = null;
+            ostatnieWejscie = null;
         }
         ostatniTick = m.Czas;
 
@@ -255,6 +262,7 @@ public sealed class Wezel
         {
             potwierdzone = niepotwierdzoneWejscie is DateTime pierwsze && m.Czas - pierwsze <= OknoPotwierdzeniaWejscia;
             niepotwierdzoneWejscie = m.Czas;
+            ostatnieWejscie = m.Czas;
         }
 
         if (potwierdzone)
@@ -277,7 +285,9 @@ public sealed class Wezel
         }
 
         // Sygnały gry i odstęp po grze (domyślnie 5 min)
-        var aktywneSygnalyGry = m.SygnalyGry.Count > 0;
+        var ktosPrzyKomputerze = ostatnieWejscie is DateTime ow && m.Czas - ow < OknoWejsciaDlaPelnegoEkranu;
+        var sygnalyGry = m.SygnalyGry.Where(s => ktosPrzyKomputerze || s != SygnalPelnyEkranZajety).ToList();
+        var aktywneSygnalyGry = sygnalyGry.Count > 0;
         if (aktywneSygnalyGry)
             ostatniSygnalGry = m.Czas;
 
@@ -299,7 +309,7 @@ public sealed class Wezel
             powodPracy = "po grze (sesja właściciela)";
 
             if (trybGry) nowePowody.Add("tryb gry (ręczny)");
-            if (aktywneSygnalyGry) nowePowody.AddRange(m.SygnalyGry);
+            if (aktywneSygnalyGry) nowePowody.AddRange(sygnalyGry);
             else if (wOdstepiePoGrze && ostatniSygnalGry is DateTime og)
             {
                 var zostalo = (int)Math.Ceiling((okresPoGrze - (m.Czas - og)).TotalSeconds);
