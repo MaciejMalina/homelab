@@ -1,0 +1,4 @@
+# crontab użytkownika macmal na serwerze: synchronizacja bazy wiedzy "Enova" w Open WebUI.
+# Skrypt: serwer/live/openwebui/enova-sync/sync.py -> /opt/jarvis/openwebui/enova-sync/ (obok niego plik api-key, poza repo).
+15 10 * * 6 flock -w 7200 /tmp/enova-sync.flock /usr/bin/python3 /opt/jarvis/openwebui/enova-sync/sync.py >> /opt/jarvis/openwebui/enova-sync/sync.log 2>&1
+*/20 * * * * flock -n /tmp/enova-sync.flock /usr/bin/python3 /opt/jarvis/openwebui/enova-sync/sync.py enova-wiedza >> /opt/jarvis/openwebui/enova-sync/sync.log 2>&1
