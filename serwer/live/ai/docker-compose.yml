@@ -7,6 +7,8 @@ services:
     # 590+ nie obsługuje już Maxwella. Po każdej zmianie wersji sprawdzić `ollama ps` (PROCESSOR = GPU).
     image: ollama/ollama:0.40.25
     container_name: ai_ollama
+    mem_limit: 9g          # test dwóch modeli do obrazów zawiesił cały serwer
+    memswap_limit: 9g
     restart: unless-stopped
     ports:
       - "11434:11434"
