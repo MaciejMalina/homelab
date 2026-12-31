@@ -26,6 +26,10 @@ API (JSON):
   GET  /api/pc/<id>/okladka/<oid>      okładka z agenta
   POST /api/discord                    {"kanaly": [...]}  <- cog panel.py w bocie (tylko z 127.0.0.1)
   POST /api/media/qbit/<hash>/<start|stop>
+  POST /api/rolki                      dodaj/zmień wpis w Media → Rolki (rolki.json w DATA_DIR)
+  POST /api/rolki/<id>                 zmień istniejący wpis
+  POST /api/rolki/<id>/status          {"status": "nowy"|"w_pracy"|"gotowe"|"opublikowane"}
+  POST /api/rolki/<id>/usun            usuwa wpis
   GET  /api/siec/speedtest        ostatni wynik (ts, ts_ms, ping, dol, gora) - dla kafelka w Homepage
 POST /api/siec/speedtest
   POST /api/paczka/<id>/odebrana       chowa paczkę z listy (zakładka Dzień, brief)
@@ -45,6 +49,7 @@ POST /api/siec/speedtest
   POST /api/siec/urzadzenie/<MAC>      {"znane"?: bool, "nazwa"?: str}  zatwierdzenie / nazwa urządzenia w sieci
   POST /api/claude                     {"zdarzenie": UserPromptSubmit|Stop|Notification, "typ", "sesja", "projekt"}
                                        <- hook Claude Code z laptopa: „skończył” (>= CLAUDE_MIN_S) / „czeka na zgodę”
+  POST /api/dobranoc                   uruchamia odliczanie „Dobranoc” (jak głosem); 409 gdy już trwa
   POST /api/dobranoc/anuluj             przerywa odliczanie „Dobranoc” (dotknięcie ekranu)
   SSE "przypomnienie" {"mow", "tekst"}    minutnik / przypomnienie głosowe (do tego alert budzi ekran)
   POST /api/swiatlo                    {"on"?, "bri"?, "kolor"?: [r,g,b], "ps"?}  -> WLED
@@ -63,6 +68,7 @@ import queue
 import re
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import unicodedata
@@ -1150,6 +1156,7 @@ DOBRANOC_S = 15
 DOBRANOC_DO_H = int(E("DOBRANOC_DO_H", "6"))   # o tej godzinie rano blokada kamery zdejmuje się sama (decyzja 2026-11-16)
 _dobranoc = {"id": None, "do": 0.0}
 _dobranoc_lock = threading.Lock()
+_dobranoc_start_lock = threading.Lock()
 
 
 def _plan_na_jutro():
@@ -2954,15 +2961,16 @@ def jarvis_api(tekst):
 # ostatnio, licznik}. Zapis w pamiec.json („reguly”), historia odpaleń w „reguly_hist” (40 ostatnich). Strażnik sprawdza
 # co 20 s; „ktoś siada” i „Dobranoc” idą od razu. Tryb „na sucho” (2026-11-22): reguła tylko zapisuje w historii, co by
 # zrobiła — nowe reguły zaczynają w nim, wyłącza się go w kreatorze. W tekstach akcji: {nazwa}, {minuty}, {miejsce},
-# {pogoda}, {parasol}, {godzina}, {lista}, {paczki}, {proc}.
+# {pogoda}, {parasol}, {godzina}, {lista}, {paczki}, {proc}, {powod}.
 REG_GDY = {"pobrane": "Pobieranie skończone", "nieobecnosc": "Nikogo przy biurku", "obecnosc": "Ktoś siada przy biurku",
            "wraca": "Urządzenie wraca do sieci", "znika": "Urządzenie znika z sieci", "godzina": "O godzinie",
            "przed": "Przed wydarzeniem", "dzien_przed": "Dzień przed całodniowym", "dobranoc": "Dobranoc",
-           "usluga": "Usługa nie działa", "serwer_wol": "Serwer nie wstał po WoL", "dysk": "Dysk serwera pełny"}
+           "usluga": "Usługa nie działa", "serwer_wol": "Serwer nie wstał po WoL", "dysk": "Dysk serwera pełny", "backup": "Backup stary lub nieudany"}
 REG_WTEDY = {"powiedz": "Powiedz i pokaż", "baner": "Baner (bez głosu)", "discord": "Wyślij na Discorda",
              "gniazdo": "Gniazdo", "stanowisko": "Stanowisko", "ekran": "Ekran panelu", "brief": "Brief dnia",
              "komenda": "Komenda JARVIS-a"}
 REG_WAR = {"lista": "Lista nie jest pusta", "paczka": "Czeka paczka do odbioru"}
+REG_WAZNE = {"usluga", "serwer_wol", "dysk", "backup"}   # coś padło → Discord z @oznaczeniem
 REG_HIST_MAX = 300   # (2026-12-02) było 40 — „Odchodzę od biurka” wypychało rzadkie reguły z przeglądu na sucho
 _reg_lock = threading.Lock()
 _reg_mark = {}                       # id reguły -> znaczniki (raz na nieobecność / powrót / dzień / wydarzenie)
@@ -3072,6 +3080,9 @@ def _reg_sprawdz(b):
     elif typ == "dysk":
         gdy["mnt"] = _reg_tekst(g.get("mnt") or "/mnt/data", 60)
         gdy["proc"] = _reg_int(g.get("proc"), 90, 50, 99, "Próg zajętości (%)")
+    elif typ == "backup":
+        gdy["godziny"] = _reg_int(g.get("godziny"), 30, 1, 720, "Wiek backupu (h)")
+        gdy["filtr"] = _reg_tekst(g.get("filtr"), 40)
     war = None
     w = b.get("warunek") or {}
     if w.get("typ") in REG_WAR:
@@ -3209,7 +3220,8 @@ def _reg_wykonaj(a, r, kontekst):
         ustaw_alert(_reg_wstaw(a["tekst"], kontekst), "warn", 10)
         return "baner"
     if t == "discord":
-        if not Z.discord_wyslij(f"⚡ {r['nazwa']}", _reg_wstaw(a["tekst"], kontekst), ping=False):
+        if not Z.discord_wyslij(f"⚡ {r['nazwa']}", _reg_wstaw(a["tekst"], kontekst),
+                                ping=(r.get("gdy") or {}).get("typ") in REG_WAZNE):
             raise RuntimeError("brak DISCORD_WEBHOOK")
         return "Discord"
     if t == "gniazdo":
@@ -3331,6 +3343,52 @@ def _reg_krok_kalendarz(aktywne, t):
                 _reg_start(r, {"nazwa": ", ".join(tyt)})
 
 
+# ostatnia linia logu backupu: słowa o porażce; „0 errors” / „bez błędów” to nie porażka
+BACKUP_BEZ_BLEDOW_RE = re.compile(
+    r"\b(?:0|no|zero|without|brak|bez|żadnych) (?:(?:files?|plików) )?(?:errors?|failures?|failed|błędów|błędu)\b"
+    r"|\b(?:errors?|failures?|failed(?: files)?|error count|błędy|błędów) ?[:=]? ?0\b(?![.,]\d)"
+    r"|\b(?:errors|failures|błędy) ?[:=] ?(?:none|brak)(?= ?(?:[,;.)]|$))", re.I)
+# całe słowa: „bezbłędnie”, „fail2ban”, „error_pages” czy „error.log” to nie porażka
+BACKUP_BLAD_RE = re.compile(r"(?<![\w./-])(?:(?:błąd|błęd\w*|blad|nieudan\w*|nie powiod\w*|nie powiód\w*)"
+                            r"|(?:errors?|fail(?:ed|s|ures?)?|fatal)(?![\w]|[./-]\w))", re.I)
+
+
+def _reg_krok_backup(aktywne):
+    """Backupy z raportu zdrowia (pole „backup”). Wiek liczony na chwilę odebrania raportu: raport przychodzi rzadko
+    (co tydzień), więc liczony „od teraz” zgłaszałby każdy backup jako stary. Alert raz, ponownie dopiero po poprawie."""
+    zdrowie = Z.pamiec_get("zdrowie", {}) or {}
+    stan = Z.pamiec_get("reguly_backup", {}) or {}
+    zmiana = False
+    for r in aktywne:
+        g = r["gdy"]
+        wyslane = set(stan.get(r["id"]) or [])
+        przed = set(wyslane)
+        for host, x in zdrowie.items():
+            for b in x.get("backup") or []:
+                sciezka = str(b.get("log") or "")
+                nazwa = f"{host} {sciezka.rsplit('/', 1)[-1]}".strip()
+                klucz = f"{host} {sciezka}"      # pełna ścieżka: dwa „backup.log” to dwa backupy
+                if g.get("filtr") and g["filtr"].lower() not in nazwa.lower():
+                    continue
+                linia = str(b.get("ostatnia") or "")
+                wiek = (x.get("odebrano", teraz()) - b["zmieniony"]) / 3600 if b.get("zmieniony") else None
+                if BACKUP_BLAD_RE.search(BACKUP_BEZ_BLEDOW_RE.sub("", linia)):
+                    powod = f"nieudany: {linia[:110]}"
+                elif wiek is not None and wiek > g["godziny"]:
+                    powod = f"ostatni {int(wiek)} h przed raportem"
+                else:
+                    wyslane.discard(klucz)
+                    continue
+                if klucz not in wyslane:
+                    wyslane.add(klucz)
+                    _reg_start(r, {"nazwa": nazwa, "powod": powod})
+        if wyslane != przed:
+            stan[r["id"]] = sorted(wyslane)
+            zmiana = True
+    if zmiana:
+        Z.pamiec_set("reguly_backup", stan)
+
+
 def _reg_krok():
     t = teraz()
     aktywne = [r for r in reguly() if r.get("wl")]
@@ -3405,6 +3463,8 @@ def _reg_krok():
                 if t - od[nazwa] >= r["gdy"]["minuty"] * 60 and nazwa not in wyslane:
                     wyslane.add(nazwa)
                     _reg_start(r, {"nazwa": nazwa, "minuty": int((t - od[nazwa]) // 60)})
+    if "backup" in typy:
+        _reg_krok_backup([r for r in aktywne if r["gdy"]["typ"] == "backup"])
     # serwer nie wstał N min po WoL (akcja_wake zapisuje czas)
     if _reg_wol["ts"] and serwer_up():
         _reg_wol["ts"] = 0.0
@@ -3573,11 +3633,244 @@ def tab_dzien():
             "budzik": (lambda a: _kiedy_opis(a[0][0]) if a else None)(_budzik_najblizszy())}
 
 
+# --------------------------------------------------------------------------- Media -> Rolki (rolki.json w DATA_DIR)
+# Tablica pomysłów, scenariuszy i postów dla kanału promującego gry Roblox.
+# Zapis atomowy (mkstemp + os.replace) pod blokadą wątków; uszkodzony plik jest odkładany jako *.bad,
+# żeby nigdy nie wywrócić panelu ani nie nadpisać po cichu danych użytkownika.
+ROLKI_TYPY = ("pomysl", "scenariusz", "post")
+ROLKI_STATUSY = ("nowy", "w_pracy", "gotowe", "opublikowane")
+ROLKI_STATUS_OPIS = {"nowy": "Nowy", "w_pracy": "W pracy", "gotowe": "Gotowe", "opublikowane": "Opublikowane"}
+ROLKI_GRA_DOM = "Lasso Safari"
+ROLKI_MAX = 500
+ROLKI_TYTUL_MAX = 200
+ROLKI_TRESC_MAX = 10000
+ROLKI_GRA_MAX = 100
+_rolki_lock = threading.Lock()
+_rolki_uwagi = {}
+
+
+def _rolki_sciezka():
+    return os.path.join(DATA_DIR, "rolki.json")
+
+
+def _rolki_klucz_dir():
+    return os.path.abspath(DATA_DIR)
+
+
+def _rolki_odloz_bad(sciezka):
+    """Przenosi uszkodzony rolki.json do kopii .bad (bez nadpisywania wcześniejszych .bad)."""
+    cel = sciezka + ".bad"
+    if os.path.exists(cel):
+        znak = time.strftime("%Y%m%d-%H%M%S", time.localtime(teraz()))
+        cel = f"{sciezka}.{znak}.bad"
+        nr = 1
+        while os.path.exists(cel):
+            cel = f"{sciezka}.{znak}.{nr}.bad"
+            nr += 1
+    os.replace(sciezka, cel)
+    return cel
+
+
+def _rolki_normalizuj_z_pliku(x):
+    if not isinstance(x, dict):
+        raise ValueError("wpis nie jest obiektem")
+    rid = x.get("id")
+    tytul = x.get("tytul")
+    if not isinstance(rid, str) or not re.fullmatch(r"[\w-]{1,40}", rid):
+        raise ValueError("złe id")
+    if not isinstance(tytul, str) or not tytul.strip():
+        raise ValueError("brak tytułu")
+    typ = x.get("typ") if x.get("typ") in ROLKI_TYPY else "pomysl"
+    status = x.get("status") if x.get("status") in ROLKI_STATUSY else "nowy"
+    tresc = x.get("tresc") if isinstance(x.get("tresc"), str) else ""
+    gra_raw = x.get("gra") if isinstance(x.get("gra"), str) else ""
+    gra = " ".join(gra_raw.split())[:ROLKI_GRA_MAX] or ROLKI_GRA_DOM
+    zmieniono = x.get("zmieniono") if isinstance(x.get("zmieniono"), str) and x.get("zmieniono") else ""
+    return {"id": rid, "typ": typ, "tytul": " ".join(tytul.split())[:ROLKI_TYTUL_MAX],
+            "tresc": tresc[:ROLKI_TRESC_MAX], "gra": gra, "status": status, "zmieniono": zmieniono}
+
+
+def _rolki_wczytaj_unlocked(do_zapisu=False):
+    sciezka = _rolki_sciezka()
+    klucz = _rolki_klucz_dir()
+    try:
+        with open(sciezka, encoding="utf-8") as f:
+            surowe = json.load(f)
+    except FileNotFoundError:
+        return [], _rolki_uwagi.get(klucz)
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as e:
+        blad = f"{type(e).__name__}: {e}"
+        try:
+            bad = _rolki_odloz_bad(sciezka)
+            uwaga = f"Uszkodzony plik rolki.json — odłożono kopię {os.path.basename(bad)}"
+            print(f"rolki: {uwaga} ({blad})", flush=True)
+        except OSError as oe:
+            uwaga = f"Uszkodzony plik rolki.json (nie udało się odłożyć kopii .bad: {oe})"
+            print(f"rolki: {uwaga}", flush=True)
+            _rolki_uwagi[klucz] = uwaga
+            if do_zapisu:
+                raise RuntimeError(uwaga) from oe
+            return [], uwaga
+        _rolki_uwagi[klucz] = uwaga
+        return [], uwaga
+    try:
+        if not isinstance(surowe, list):
+            raise ValueError("oczekiwano listy wpisów")
+        wpisy = [_rolki_normalizuj_z_pliku(x) for x in surowe]
+    except ValueError as e:
+        try:
+            bad = _rolki_odloz_bad(sciezka)
+            uwaga = f"Uszkodzony plik rolki.json — odłożono kopię {os.path.basename(bad)}"
+            print(f"rolki: {uwaga} ({e})", flush=True)
+        except OSError as oe:
+            uwaga = f"Uszkodzony plik rolki.json (nie udało się odłożyć kopii .bad: {oe})"
+            print(f"rolki: {uwaga}", flush=True)
+            _rolki_uwagi[klucz] = uwaga
+            if do_zapisu:
+                raise RuntimeError(uwaga) from oe
+            return [], uwaga
+        _rolki_uwagi[klucz] = uwaga
+        return [], uwaga
+    wpisy.sort(key=lambda w: w.get("zmieniono") or "", reverse=True)
+    return wpisy, _rolki_uwagi.get(klucz)
+
+
+def _rolki_zapisz_plik_unlocked(lista):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    sciezka = _rolki_sciezka()
+    fd, tmp = tempfile.mkstemp(dir=DATA_DIR, prefix=".rolki-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(lista, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, sciezka)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _rolki_sprawdz(b, istniejacy=None):
+    typ = b.get("typ") if "typ" in b else (istniejacy["typ"] if istniejacy else None)
+    if typ not in ROLKI_TYPY:
+        raise ValueError("Typ: pomysł, scenariusz lub post")
+    tytul_raw = b.get("tytul") if "tytul" in b else (istniejacy["tytul"] if istniejacy else None)
+    if not isinstance(tytul_raw, str):
+        raise ValueError("Tytuł jest wymagany")
+    tytul = " ".join(tytul_raw.split())
+    if not tytul:
+        raise ValueError("Tytuł jest wymagany")
+    if len(tytul) > ROLKI_TYTUL_MAX:
+        raise ValueError(f"Tytuł: maks. {ROLKI_TYTUL_MAX} znaków")
+    tresc_raw = b.get("tresc") if "tresc" in b else (istniejacy["tresc"] if istniejacy else "")
+    if tresc_raw is None:
+        tresc_raw = ""
+    if not isinstance(tresc_raw, str):
+        raise ValueError("Treść musi być tekstem")
+    tresc = tresc_raw.replace("\r\n", "\n").replace("\r", "\n")
+    if len(tresc) > ROLKI_TRESC_MAX:
+        raise ValueError(f"Treść: maks. {ROLKI_TRESC_MAX} znaków")
+    gra_raw = b.get("gra") if "gra" in b else (istniejacy["gra"] if istniejacy else "")
+    if gra_raw is None:
+        gra_raw = ""
+    if not isinstance(gra_raw, str):
+        raise ValueError("Gra musi być tekstem")
+    gra = " ".join(gra_raw.split())
+    if len(gra) > ROLKI_GRA_MAX:
+        raise ValueError(f"Gra: maks. {ROLKI_GRA_MAX} znaków")
+    if not gra:
+        gra = ROLKI_GRA_DOM
+    status_raw = b.get("status") if "status" in b else (istniejacy["status"] if istniejacy else "nowy")
+    if status_raw in (None, ""):
+        status_raw = "nowy"
+    if status_raw not in ROLKI_STATUSY:
+        raise ValueError("Status: nowy, w_pracy, gotowe lub opublikowane")
+    rid = istniejacy["id"] if istniejacy else os.urandom(6).hex()
+    return {
+        "id": rid,
+        "typ": typ,
+        "tytul": tytul,
+        "tresc": tresc,
+        "gra": gra,
+        "status": status_raw,
+        "zmieniono": _teraz_pl().isoformat(timespec="seconds"),
+    }
+
+
+def rolki_tab():
+    with _rolki_lock:
+        wpisy, uwaga = _rolki_wczytaj_unlocked()
+    out = {"wpisy": wpisy}
+    if uwaga:
+        out["uwaga"] = uwaga
+    return out
+
+
+def rolki_zapisz(b, rid=None):
+    cel_id = rid if rid is not None else b.get("id")
+    if cel_id is not None and cel_id != "":
+        if not isinstance(cel_id, str) or not re.fullmatch(r"[\w-]{1,40}", cel_id):
+            raise ValueError("Nieprawidłowe id wpisu")
+    else:
+        cel_id = None
+    with _rolki_lock:
+        lista, _ = _rolki_wczytaj_unlocked(do_zapisu=True)
+        if cel_id:
+            stary = next((x for x in lista if x["id"] == cel_id), None)
+            if not stary:
+                raise ValueError("Nie ma takiego wpisu")
+            wpis = _rolki_sprawdz(b, stary)
+            lista[lista.index(stary)] = wpis
+            msg = "Zapisano zmiany"
+        else:
+            if len(lista) >= ROLKI_MAX:
+                raise ValueError(f"Limit {ROLKI_MAX} wpisów — usuń starsze, żeby dodać nowy")
+            wpis = _rolki_sprawdz(b)
+            lista.insert(0, wpis)
+            msg = "Dodano wpis"
+        lista.sort(key=lambda w: w.get("zmieniono") or "", reverse=True)
+        _rolki_zapisz_plik_unlocked(lista)
+        _rolki_uwagi.pop(_rolki_klucz_dir(), None)
+    return {"ok": True, "msg": msg, "wpis": wpis}
+
+
+def rolki_status(rid, status):
+    if status not in ROLKI_STATUSY:
+        raise ValueError("Status: nowy, w_pracy, gotowe lub opublikowane")
+    with _rolki_lock:
+        lista, _ = _rolki_wczytaj_unlocked(do_zapisu=True)
+        stary = next((x for x in lista if x["id"] == rid), None)
+        if not stary:
+            raise ValueError("Nie ma takiego wpisu")
+        wpis = {**stary, "status": status, "zmieniono": _teraz_pl().isoformat(timespec="seconds")}
+        lista[lista.index(stary)] = wpis
+        lista.sort(key=lambda w: w.get("zmieniono") or "", reverse=True)
+        _rolki_zapisz_plik_unlocked(lista)
+        _rolki_uwagi.pop(_rolki_klucz_dir(), None)
+    return {"ok": True, "msg": f"Status: {ROLKI_STATUS_OPIS[status]}", "wpis": wpis}
+
+
+def rolki_usun(rid):
+    with _rolki_lock:
+        lista, _ = _rolki_wczytaj_unlocked(do_zapisu=True)
+        stary = next((x for x in lista if x["id"] == rid), None)
+        if not stary:
+            raise ValueError("Nie ma takiego wpisu")
+        lista.remove(stary)
+        _rolki_zapisz_plik_unlocked(lista)
+        _rolki_uwagi.pop(_rolki_klucz_dir(), None)
+    return {"ok": True, "msg": f"Usunięto „{stary['tytul']}”"}
+
+
 def tab_media():
     s = cache.get("serwer", 10, serwer)
+    r = rolki_tab()
     if not serwer_up():
-        return {"serwer": s, "media": None}
-    return {"serwer": s, "media": cache.get("media", 8, Z.media)}
+        return {"serwer": s, "media": None, "rolki": r}
+    return {"serwer": s, "media": cache.get("media", 8, Z.media), "rolki": r}
 
 
 def tab_serwery():
@@ -3617,8 +3910,8 @@ TABS = {
 
 # --------------------------------------------------------------------------- HTTP
 TYPY = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-        ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
-        ".webmanifest": "application/manifest+json"}
+        ".css": "text/css; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg",
+        ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json"}
 
 
 class H(BaseHTTPRequestHandler):
@@ -3657,6 +3950,10 @@ class H(BaseHTTPRequestHandler):
 
     def sciezka(self):
         return urllib.parse.urlsplit(self.path).path.rstrip("/") or "/"
+
+    def _z_proxy(self):
+        # żądanie z reverse proxy (np. tailscale serve na 127.0.0.1) nie może być uznane za lokalne / z LAN
+        return "X-Forwarded-For" in self.headers
 
     def obsluz(self, fn):
         try:
@@ -3753,9 +4050,10 @@ class H(BaseHTTPRequestHandler):
             sc = "/index.html"
         plik = os.path.normpath(os.path.join(STATIC, sc.lstrip("/")))
         if plik.startswith(STATIC + os.sep) and os.path.isfile(plik):
+            ext = os.path.splitext(plik)[1].lower()
             with open(plik, "rb") as f:
-                return self.odpowiedz(200, typ=TYPY.get(os.path.splitext(plik)[1], "application/octet-stream"),
-                                      body=f.read())
+                return self.odpowiedz(200, typ=TYPY.get(ext, "application/octet-stream"),
+                                      body=f.read(), cache_s=86400 if ext == ".jpg" else 0)
         self.blad(404, "nie ma")
 
     # ---------- POST ----------
@@ -3796,7 +4094,7 @@ class H(BaseHTTPRequestHandler):
             cache.drop("pc", "muzyka")
             return self.odpowiedz(200, d if isinstance(d, dict) else {"ok": True})
         if sc == "/api/discord":
-            if self.client_address[0] not in ("127.0.0.1", "::1"):
+            if self._z_proxy() or self.client_address[0] not in ("127.0.0.1", "::1"):
                 return self.blad(403, "tylko bot na malince")
             Z.discord_zapisz(b)
             szyna.publikuj("discord")
@@ -3807,13 +4105,21 @@ class H(BaseHTTPRequestHandler):
             Z.qbit_akcja(m.group(1), m.group(2))
             cache.drop("media")
             return self.odpowiedz(200, {"ok": True})
+        if sc == "/api/rolki":
+            return self.odpowiedz(200, rolki_zapisz(b))
+        if m := re.fullmatch(r"/api/rolki/([\w-]{1,40})", sc):
+            return self.odpowiedz(200, rolki_zapisz(b, m.group(1)))
+        if m := re.fullmatch(r"/api/rolki/([\w-]{1,40})/status", sc):
+            return self.odpowiedz(200, rolki_status(m.group(1), b.get("status")))
+        if m := re.fullmatch(r"/api/rolki/([\w-]{1,40})/usun", sc):
+            return self.odpowiedz(200, rolki_usun(m.group(1)))
         if sc == "/api/siec/speedtest":
             return self.odpowiedz(200, {"ok": True, **Z.speedtest()})
         if sc == "/api/zdrowie/raport":
             dozwolone = {"127.0.0.1", "::1"} | {
                 ip for ip in (os.environ.get("PI_IP", "").strip(), os.environ.get("SERVER_IP", "").strip()) if ip
             }
-            if self.client_address[0] not in dozwolone:
+            if self._z_proxy() or self.client_address[0] not in dozwolone:
                 return self.blad(403, "tylko malinka i serwer")
             zdrowie_przyjmij(b)
             return self.odpowiedz(200, {"ok": True})
@@ -3875,6 +4181,15 @@ class H(BaseHTTPRequestHandler):
             return self.odpowiedz(200, paczka_odebrana(urllib.parse.unquote(m.group(1))))
         if sc == "/api/claude":
             return self.odpowiedz(200, claude_zdarzenie(b))
+        if sc == "/api/dobranoc":
+            if dobranoc_trwa() or not _dobranoc_start_lock.acquire(blocking=False):
+                return self.blad(409, "Odliczanie „Dobranoc” już trwa")
+            try:
+                if dobranoc_trwa():
+                    return self.blad(409, "Odliczanie „Dobranoc” już trwa")
+                return self.odpowiedz(200, dobranoc_start())
+            finally:
+                _dobranoc_start_lock.release()
         if sc == "/api/dobranoc/anuluj":
             bylo = dobranoc_anuluj()
             return self.odpowiedz(200, {"ok": True, "msg": "Anulowane. Nic nie wyłączam." if bylo else "Nic nie trwało."})

@@ -11,7 +11,7 @@ malinka: jarvis_panel (ten folder, network_mode: host, port 8084)
    ├─ Komputer   agent C# na gaming PC / laptopie (pc-agent/): temperatury, W, RAM/VRAM, ping, audio, zasilanie
    ├─ Muzyka     agent: co gra (Spotify/przeglądarka), play/pauza, mikser aplikacji
    ├─ Discord    bot (cogs/panel.py) wypycha kanały głosowe; mute/deafen = skróty klawiszowe przez agenta
-   ├─ Media      qBittorrent / Sonarr / Radarr / Jellyfin na serwerze
+   ├─ Media      Serwer (qBittorrent / Sonarr / Radarr / Jellyfin) oraz Rolki (pomysły, scenariusze, posty — data/rolki.json)
    ├─ Serwery    Glances na serwerze, malinka (/proc), Uptime Kuma, obudź/uśpij/restart serwera,
    │             kontenery Dockera (lista, logi, restart) przez docker-socket-proxy
    ├─ Sieć       ZTE MC889A Pro (goform API), AdGuard, speedtest z malinki
@@ -55,6 +55,11 @@ najbliższe 24 godziny (przewijane) i 7 dni z zakresem temperatur.
 Discorda dochodzą od razu (w testach ~50 ms zamiast do 3 s). Dane zakładek (temperatury, kolejka pobierania, itp.) nadal się odpytuje,
 bo i tak trzeba je pobierać ze źródeł. Telefon sam łączy się ponownie po restarcie panelu, a martwe połączenie (Wi-Fi w uśpieniu)
 wykrywa po braku `ping` przez 45 s.
+
+**Reguła „Backup stary lub nieudany”** (kreator reguł) — patrzy na pole `backup` z raportu zdrowia. Stary: w chwili raportu
+ostatni wpis w logu miał więcej niż N godzin (domyślnie 30); nieudany: ostatnia linia logu mówi o błędzie. Jeden alert
+na log, następny dopiero po udanym backupie. Raport przychodzi co tydzień, więc reguła reaguje nie częściej; gdy raport
+nie przyjdzie wcale, ta reguła nic nie zgłosi. Testy: `python -m unittest discover -s tests`.
 
 ## 1. Malinka
 
@@ -151,3 +156,15 @@ blokada ekranu **Brak**. Ustawienia appki: przytrzymaj 3 s lewy górny róg.
    adb shell su -c 'cp /data/local/tmp/jarvis-watchdog.sh /data/adb/service.d/ && chmod 755 /data/adb/service.d/jarvis-watchdog.sh'
    adb shell su -c 'cat /data/adb/jarvis-watchdog/log'      # log (restarty: /data/adb/jarvis-watchdog/restarty)
    ```
+
+## Tryb telefonu (`?telefon=1`)
+Otwarcie panelu z parametrem `?telefon=1` (np. w pionowym WebView na S25 przez HTTPS `tailscale serve`) włącza
+jednokolumnowy, przewijany w pionie widok z przyklejonym poziomym paskiem zakładek na górze i celami dotykowymi min. 44 px.
+Wyłącza funkcje telefonu biurkowego (`heartbeat`, `/api/obecnosc`, mikrofon/czytanie na głos, wygaszanie `#sen`, budzik,
+przypomnienia i automatyczne przełączanie zakładek), w tle zatrzymuje odpytywanie i zamyka SSE, a w Przeglądzie dodaje
+przycisk **Dobranoc** (`POST /api/dobranoc`, anulowanie dotknięciem przez `/api/dobranoc/anuluj`). Bez `?telefon=1`
+widok i zachowanie panelu biurkowego pozostają bez zmian.
+
+## Repo i wdrożenie
+Kod panelu jest w gicie (`~/panel` na malince, klon na laptopie). Zmiana: commit, `git push`, `ssh macmal@malinka panel/deploy.sh`.
+Nie edytuj plików na malince bez commita: push zostanie wtedy odrzucony.

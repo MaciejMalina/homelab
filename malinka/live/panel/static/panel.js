@@ -4,6 +4,12 @@
 // ================================================================== podstawy
 // Mostek z appki (WebView). W zwykłej przeglądarce go nie ma — strona działa bez niego.
 const B = window.JarvisPanel || null;
+const TELEFON = new URLSearchParams(location.search).get("telefon") === "1";
+if (TELEFON) {
+  document.documentElement.classList.add("telefon");
+  document.body.classList.add("telefon");
+}
+const ukryty = () => TELEFON && document.visibilityState !== "visible";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -45,7 +51,7 @@ function toast(msg, zle = false) {
 }
 
 function bateria() {
-  if (!B || !B.battery) return null;
+  if (TELEFON || !B || !B.battery) return null;
   try { return JSON.parse(B.battery()); } catch (e) { return null; }
 }
 
@@ -127,14 +133,16 @@ let screenVer = null;
 // Te nasłuchiwacze muszą być pierwsze na document (faza przechwytywania), przed resztą skryptu.
 const BLOKADA_MS = 600;
 let blokadaDo = 0;
-for (const typ of ["pointerdown", "pointerup", "click", "mousedown", "mouseup"]) {
-  document.addEventListener(typ, (e) => {
-    if (Date.now() < blokadaDo) { e.stopImmediatePropagation(); e.preventDefault(); }
-  }, true);
+if (!TELEFON) {
+  for (const typ of ["pointerdown", "pointerup", "click", "mousedown", "mouseup"]) {
+    document.addEventListener(typ, (e) => {
+      if (Date.now() < blokadaDo) { e.stopImmediatePropagation(); e.preventDefault(); }
+    }, true);
+  }
 }
 
 function goSleep() {
-  if (sleeping) return;
+  if (TELEFON || sleeping) return;
   sleeping = true;
   blokadaDo = 0;
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -145,6 +153,7 @@ function goSleep() {
   if (aktywna !== "przeglad") przelacz("przeglad", false);
 }
 function wake(minuty) {
+  if (TELEFON) return;
   awakeUntil = Math.max(awakeUntil, Date.now() + minuty * 60e3);
   if (!sleeping) return;
   sleeping = false;
@@ -153,11 +162,17 @@ function wake(minuty) {
   if (B) try { B.setSleep(false); } catch (e) { /* j.w. */ }
   odswiezTeraz();
 }
-$("sen").addEventListener("click", () => wake(wakeMin));
-document.addEventListener("pointerdown", () => { if (!sleeping) wake(wakeMin); }, true);
-document.addEventListener("keydown", () => { if (!sleeping) wake(wakeMin); }, true);
+if (!TELEFON) {
+  $("sen").addEventListener("click", () => wake(wakeMin));
+  document.addEventListener("pointerdown", () => { if (!sleeping) wake(wakeMin); }, true);
+  document.addEventListener("keydown", () => { if (!sleeping) wake(wakeMin); }, true);
+}
 
 function zastosujEkran(s) {
+  if (TELEFON) {
+    pokazAlert(s.alert);
+    return;
+  }
   budzikZastosuj(s.budzik, s);
   if (typeof s.wake_min === "number" && s.wake_min !== wakeMin) {
     // nowy czas wygaszania z /ekran auto minuty:N — obowiązuje od razu (krótszy skraca bieżące odliczanie)
@@ -175,6 +190,7 @@ function zastosujEkran(s) {
   pokazAlert(s.alert);
 }
 async function pollScreen() {
+  if (ukryty()) return;
   try { zastosujEkran(await api("/api/screen")); } catch (e) { /* offline pokazuje loadDash */ }
 }
 
@@ -183,18 +199,26 @@ async function pollScreen() {
 let strumien = null;
 let strumienZywy = false;
 let strumienOstatni = 0;
+function stopStrumien() {
+  strumienZywy = false;
+  if (strumien) {
+    try { strumien.close(); } catch (e) { /* j.w. */ }
+    strumien = null;
+  }
+}
 function startStrumien() {
-  if (!window.EventSource) return;
-  try { if (strumien) strumien.close(); } catch (e) { /* j.w. */ }
+  if (!window.EventSource || ukryty()) return;
+  stopStrumien();
   strumienOstatni = Date.now();
   strumien = new EventSource("/api/stream");
   const zywy = () => { strumienZywy = true; strumienOstatni = Date.now(); };
   strumien.addEventListener("ekran", (e) => { zywy(); try { zastosujEkran(JSON.parse(e.data)); } catch (err) { /* uszkodzone zdarzenie */ } });
   strumien.addEventListener("ping", zywy);
-  strumien.addEventListener("discord", () => { zywy(); if (aktywna === "muzyka" && !sleeping) odswiezTeraz(); });
+  strumien.addEventListener("discord", () => { zywy(); if (aktywna === "muzyka" && !sleeping && !ukryty()) odswiezTeraz(); });
   // minutnik / przypomnienie głosowe: malinka już ustawiła alert (budzi ekran, baner) — tu sygnał i czytanie na głos
   strumien.addEventListener("przypomnienie", (e) => {
     zywy();
+    if (TELEFON) return;
     let p = null;
     try { p = JSON.parse(e.data); } catch (err) { return; }
     wake(wakeMin);
@@ -242,6 +266,8 @@ function przelacz(id, odswiez = true) {
   if (!TABS[id]) return;
   zamknijWidok();
   aktywna = id;
+  ostatniRolkiKlucz = "";
+  ostatniMediaChipy = "";
   document.querySelectorAll("#rail button").forEach((b) => b.classList.toggle("aktywna", b.dataset.tab === id));
   $("tytul").textContent = TABS[id].tytul;
   $("naglowek-info").innerHTML = "";
@@ -252,13 +278,18 @@ function przelacz(id, odswiez = true) {
     $("t-inne").innerHTML = dane[id] ? "" : `<div class="pusto">Wczytuję…</div>`;
     if (dane[id]) renderuj(id, dane[id], true);
   }
+  if (TELEFON) {
+    const aktBtn = document.querySelector(`#rail button[data-tab="${id}"]`);
+    if (aktBtn && aktBtn.scrollIntoView) aktBtn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+    window.scrollTo(0, 0);
+  }
   if (odswiez) odswiezTeraz();
 }
 
 function odswiezTeraz() { ostatnio[aktywna] = 0; petla(); }
 
 async function wczytaj(id) {
-  if (wczytywanie[id]) return;
+  if (wczytywanie[id] || ukryty()) return;
   wczytywanie[id] = true;
   ostatnio[id] = Date.now();
   try {
@@ -274,6 +305,15 @@ async function wczytaj(id) {
 
 function renderuj(id, d, wymus = false) {
   if (!wymus && Date.now() < blokadaRenderu) return;
+  if (id === "media" && mediaWidok === "rolki") {
+    chipyMedia(d);
+    if (!wymus && rolkiBlokujeOdswiezenie()) return;
+    const klucz = rolkiKlucz(d);
+    if (!wymus && klucz === ostatniRolkiKlucz) return;
+    ostatniRolkiKlucz = klucz;
+  } else if (id === "media") {
+    ostatniRolkiKlucz = "";
+  }
   const kont = $("t-inne");
   const przewiniecia = {};
   kont.querySelectorAll("[data-scroll]").forEach((el) => { przewiniecia[el.dataset.scroll] = el.scrollTop; });
@@ -287,7 +327,7 @@ function renderuj(id, d, wymus = false) {
 }
 
 function petla() {
-  if (sleeping) return;
+  if (sleeping || ukryty()) return;
   const t = TABS[aktywna];
   if (!ostatnio[aktywna] || Date.now() - ostatnio[aktywna] >= t.co) wczytaj(aktywna);
 }
@@ -301,7 +341,7 @@ function tick() {
   $("zegarek").textContent = hm;
   const txt = fmtData.format(d);
   $("data").textContent = txt.charAt(0).toUpperCase() + txt.slice(1);
-  if (!sleeping && Date.now() > Math.max(awakeUntil, forcedUntil, minutnik.koniec ? minutnik.koniec + 60e3 : 0)) goSleep();
+  if (!TELEFON && !sleeping && Date.now() > Math.max(awakeUntil, forcedUntil, minutnik.koniec ? minutnik.koniec + 60e3 : 0)) goSleep();
   tickMuzyka();
   tickMinutnik();
 }
@@ -482,7 +522,7 @@ function znacznik(tab, wlacz) {
 let dashTrwa = false;
 let wersjaUi = null;   // skrót plików strony z pierwszego /api/dash po załadowaniu
 async function loadDash() {
-  if (dashTrwa) return;
+  if (dashTrwa || ukryty()) return;
   dashTrwa = true;
   try {
     const d = await api("/api/dash");
@@ -713,9 +753,193 @@ function serwerSpi(s) {
     <button class="glowny" style="width:200px" data-akcja="serwer" data-cmd="wake" ${kl.includes("miga") ? "disabled" : ""}>Obudź serwer</button></div></div>`;
 }
 
+// ================================================================== Media: przełącznik Serwer / Rolki
+let mediaWidok = lsGet("mediaWidok") === "rolki" ? "rolki" : "serwer";
+let ostatniMediaChipy = "";
+let ostatniRolkiKlucz = "";
+const ROLKI_TYPY = [
+  ["pomysl", "Pomysł", "Pomysły"],
+  ["scenariusz", "Scenariusz", "Scenariusze"],
+  ["post", "Post", "Posty"],
+];
+const ROLKI_TYP_NAZWA = Object.fromEntries(ROLKI_TYPY.map(([k, n]) => [k, n]));
+const ROLKI_STATUSY = [
+  ["nowy", "Nowy", ""],
+  ["w_pracy", "W pracy", "zolta"],
+  ["gotowe", "Gotowe", "zielona"],
+  ["opublikowane", "Opublikowane", "fiolet"],
+];
+const ROLKI_STATUS_MAPA = Object.fromEntries(ROLKI_STATUSY.map(([k, n, kl]) => [k, { nazwa: n, klasa: kl }]));
+const ROLKI_GRA_DOM = "Lasso Safari";
+const ROLKI_FILTRY = new Set(["wszystkie", "pomysl", "scenariusz", "post"]);
+const rolkiStan = {
+  filtr: ROLKI_FILTRY.has(lsGet("rolkiFiltr")) ? lsGet("rolkiFiltr") : "wszystkie",
+  formOtwarty: false,
+  edytowanyId: null,
+  rozwinietyId: null,
+  szkic: null,
+};
+
+function rolkiNowySzkic(typ) {
+  return {
+    typ: ["pomysl", "scenariusz", "post"].includes(typ) ? typ : "pomysl",
+    tytul: "",
+    tresc: "",
+    gra: ROLKI_GRA_DOM,
+    status: "nowy",
+  };
+}
+
+function chipyMedia(d) {
+  const up = !!(d && d.serwer && d.serwer.ok && d.serwer.data && d.serwer.data.up);
+  const ile = d && d.rolki && Array.isArray(d.rolki.wpisy) ? d.rolki.wpisy.length : 0;
+  const klucz = `${mediaWidok}|${up ? 1 : 0}|${ile}`;
+  const nag = $("naglowek-info");
+  if (!nag) return;
+  if (klucz === ostatniMediaChipy && nag.children.length) return;
+  if (document.activeElement && nag.contains(document.activeElement) && ostatniMediaChipy.startsWith(mediaWidok + "|")) return;
+  ostatniMediaChipy = klucz;
+  nag.innerHTML = `<div class="chipy">` +
+    `<button class="chip ${mediaWidok === "serwer" ? "aktywny" : ""}" data-akcja="wybierz-media" data-widok="serwer">` +
+    `<span class="kropka ${up ? "ok" : ""}"></span>Serwer</button>` +
+    `<button class="chip ${mediaWidok === "rolki" ? "aktywny" : ""}" data-akcja="wybierz-media" data-widok="rolki">` +
+    `Rolki${ile ? ` (${ile})` : ""}</button></div>`;
+}
+
+function rolkiBlokujeOdswiezenie() {
+  if (aktywna !== "media" || mediaWidok !== "rolki") return false;
+  if (rolkiStan.formOtwarty) return true;
+  const akt = document.activeElement;
+  const kont = $("t-inne");
+  return !!(akt && kont && kont.contains(akt) && /^(INPUT|TEXTAREA|SELECT)$/.test(akt.tagName));
+}
+
+function rolkiKlucz(d) {
+  return JSON.stringify([d && d.rolki ? d.rolki : null, rolkiStan.filtr, rolkiStan.formOtwarty, rolkiStan.edytowanyId, rolkiStan.rozwinietyId]);
+}
+
+function rolkiZbierz() {
+  if (!rolkiStan.szkic) return;
+  const t = $("rolka-tytul"), g = $("rolka-gra"), tr = $("rolka-tresc");
+  if (t) rolkiStan.szkic.tytul = t.value;
+  if (g) rolkiStan.szkic.gra = g.value;
+  if (tr) rolkiStan.szkic.tresc = tr.value;
+}
+
+function rolkaData(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "";
+  return `${dataKrotko(iso)} ${dwa(d.getHours())}:${dwa(d.getMinutes())}`;
+}
+
+async function kopiujTekst(tekst) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(tekst);
+      toast("Skopiowano treść");
+      return;
+    }
+  } catch (e) { /* zapasowy sposób poniżej */ }
+  const ta = document.createElement("textarea");
+  ta.value = tekst;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, ta.value.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  toast(ok ? "Skopiowano treść" : "Nie udało się skopiować", !ok);
+}
+
+function renderRolki(d) {
+  const r = (d && d.rolki) || {};
+  const wszystkie = Array.isArray(r.wpisy) ? r.wpisy : [];
+  const liczniki = { wszystkie: wszystkie.length, pomysl: 0, scenariusz: 0, post: 0 };
+  wszystkie.forEach((w) => { if (w.typ in liczniki) liczniki[w.typ]++; });
+  const widoczne = rolkiStan.filtr === "wszystkie" ? wszystkie : wszystkie.filter((w) => w.typ === rolkiStan.filtr);
+
+  const filtryHtml = `<div class="chipy rolki-filtry">` +
+    `<button class="chip maly ${rolkiStan.filtr === "wszystkie" ? "aktywny" : ""}" data-akcja="rolki-filtr" data-filtr="wszystkie">Wszystkie${liczniki.wszystkie ? ` (${liczniki.wszystkie})` : ""}</button>` +
+    ROLKI_TYPY.map(([k, , mn]) =>
+      `<button class="chip maly ${rolkiStan.filtr === k ? "aktywny" : ""}" data-akcja="rolki-filtr" data-filtr="${k}">${esc(mn)}${liczniki[k] ? ` (${liczniki[k]})` : ""}</button>`).join("") +
+    `</div>`;
+
+  const uwagaHtml = r.uwaga ? `<div class="rolki-uwaga mala uwaga-t">⚠️ ${esc(r.uwaga)}</div>` : "";
+
+  const listaHtml = widoczne.length ? widoczne.map((w) => {
+    const stInfo = ROLKI_STATUS_MAPA[w.status] || { nazwa: w.status || "Nowy", klasa: "" };
+    const dluga = (w.tresc || "").length > 180 || ((w.tresc || "").match(/\n/g) || []).length >= 3;
+    const rozw = rolkiStan.rozwinietyId === w.id;
+    const moznaKopiowac = w.typ === "post" || w.typ === "scenariusz";
+    const edytowany = rolkiStan.formOtwarty && rolkiStan.edytowanyId === w.id;
+    const statusOpcje = ROLKI_STATUSY.map(([k, n]) =>
+      `<option value="${k}"${w.status === k ? " selected" : ""}>${esc(n)}</option>`).join("");
+    const czas = rolkaData(w.zmieniono);
+    return `<article class="rolka-poz${edytowany ? " edytowana" : ""}">
+      <div class="rolka-gora">
+        <div class="rolka-tytul">${esc(w.tytul)}</div>
+        <div class="rolka-tagi">
+          <span class="etykieta">${esc(ROLKI_TYP_NAZWA[w.typ] || w.typ)}</span>
+          <span class="etykieta ${stInfo.klasa}">${esc(stInfo.nazwa)}</span>
+        </div>
+      </div>
+      <div class="rolka-meta mala przyg"><span>🎮 ${esc(w.gra || ROLKI_GRA_DOM)}</span>${czas ? `<span>· ${esc(czas)}</span>` : ""}</div>
+      ${w.tresc ? `<div class="rolka-tresc${dluga && !rozw ? " skrot" : ""}">${esc(w.tresc)}</div>` : ""}
+      <div class="rolka-akcje">
+        <select class="rolka-status" data-rolka-status="${esc(w.id)}" aria-label="Status wpisu">${statusOpcje}</select>
+        ${moznaKopiowac ? `<button class="maly" data-akcja="rolka-kopiuj" data-id="${esc(w.id)}">📋 Kopiuj treść</button>` : ""}
+        ${dluga ? `<button class="maly" data-akcja="rolka-rozwin" data-id="${esc(w.id)}">${rozw ? "Zwiń" : "Rozwiń"}</button>` : ""}
+        <button class="maly" data-akcja="rolka-edytuj" data-id="${esc(w.id)}">Edytuj</button>
+        <button class="maly groznie" data-akcja="rolka-usun" data-id="${esc(w.id)}" data-potwierdz>Usuń</button>
+      </div>
+    </article>`;
+  }).join("") : pustoHtml(wszystkie.length ? "Brak wpisów w tej kategorii." : "Brak wpisów — kliknij „＋ Dodaj”, żeby zapisać pierwszy pomysł, scenariusz lub post.");
+
+  const listaKarta = `<div class="karta rolki-lista-karta">
+    <div class="rolki-pasek">${filtryHtml}<button class="glowny maly rolki-dodaj" data-akcja="rolka-nowa">＋ Dodaj</button></div>
+    ${uwagaHtml}
+    <div class="przewijane rolki-lista" data-scroll="rolki">${listaHtml}</div>
+  </div>`;
+
+  if (!rolkiStan.formOtwarty) {
+    return `<div class="siatka rolki-siatka">${listaKarta}</div>`;
+  }
+
+  const s = rolkiStan.szkic || rolkiNowySzkic();
+  const typChipy = ROLKI_TYPY.map(([k, n]) =>
+    `<button type="button" class="chip maly ${s.typ === k ? "aktywny" : ""}" data-akcja="rolka-typ" data-typ="${k}">${esc(n)}</button>`).join("");
+  const statusChipy = ROLKI_STATUSY.map(([k, n]) =>
+    `<button type="button" class="chip maly ${s.status === k ? "aktywny" : ""}" data-akcja="rolka-status-form" data-status="${k}">${esc(n)}</button>`).join("");
+
+  const formKarta = `<div class="karta rolki-form-karta">
+    <h2><span>${rolkiStan.edytowanyId ? "Edycja wpisu" : "Nowy wpis"}</span><button type="button" class="maly" data-akcja="rolka-anuluj" aria-label="Zamknij formularz">✕</button></h2>
+    <div class="przewijane rolki-form-pola" data-scroll="rolki-form">
+      <div class="rolki-pole"><span class="mala przyg">Typ</span><div class="chipy">${typChipy}</div></div>
+      <div class="rolki-pole"><label class="mala przyg" for="rolka-tytul">Tytuł</label>
+        <input type="text" class="tekst" id="rolka-tytul" maxlength="200" autocomplete="off" placeholder="Np. Hook na start: 3 sekundy w Lasso Safari" value="${esc(s.tytul)}"></div>
+      <div class="rolki-pole"><label class="mala przyg" for="rolka-gra">Gra</label>
+        <input type="text" class="tekst" id="rolka-gra" maxlength="100" autocomplete="off" placeholder="${esc(ROLKI_GRA_DOM)}" value="${esc(s.gra)}"></div>
+      <div class="rolki-pole"><span class="mala przyg">Status</span><div class="chipy">${statusChipy}</div></div>
+      <div class="rolki-pole rolki-pole-tresc"><label class="mala przyg" for="rolka-tresc"><span>Treść</span><span id="rolka-licznik">${(s.tresc || "").length} / 10000</span></label>
+        <textarea class="tekst rolka-textarea" id="rolka-tresc" maxlength="10000" placeholder="Opis pomysłu, scenariusz ujęć albo gotowy tekst posta…">${esc(s.tresc)}</textarea></div>
+    </div>
+    <div class="przyciski rolki-form-stopka">
+      <button type="button" class="glowny" data-akcja="rolka-zapisz" data-dlugie>${rolkiStan.edytowanyId ? "Zapisz zmiany" : "Dodaj wpis"}</button>
+      <button type="button" data-akcja="rolka-anuluj">Anuluj</button>
+    </div>
+  </div>`;
+
+  return `<div class="siatka rolki-uklad">${listaKarta}${formKarta}</div>`;
+}
+
 const STANY_ARR = { downloading: "pobiera", importPending: "czeka na import", importing: "importuje", imported: "zaimportowane",
   failedPending: "błąd", failed: "błąd", queued: "w kolejce", paused: "pauza", completed: "pobrane", delay: "opóźnione", warning: "uwaga" };
 RENDER.media = (d) => {
+  chipyMedia(d);
+  if (mediaWidok === "rolki") return renderRolki(d);
   if (!d.media) return serwerSpi(d.serwer);
   const [m, err] = zrodlo(d.media, "Media");
   if (!m) return err;
@@ -966,18 +1190,29 @@ RENDER.dzien = (d) => {
 // ================================================================== widoki szczegółowe: pogoda, kontenery Dockera
 // Nakładka na obszar treści (pasek zakładek zostaje). Otwiera ją dotknięcie kafla pogody i przycisk w Serwerach.
 let widok = null;       // {id, dane, kontener: {host, nazwa, restart}|null, logi, ost, laduje}
+let widokScrollY = 0;
 const WIDOK = {};
 
 function otworzWidok(id) {
+  if (TELEFON && !widok) widokScrollY = window.scrollY;
   widok = { id, dane: null, kontener: null, logi: null, ost: 0, laduje: false };
   $("widok").hidden = false;
+  if (TELEFON) {
+    $("tresc").classList.add("widok-otwarty");
+    window.scrollTo(0, 0);
+  }
   rysujWidok(true);
   wczytajWidok();
 }
 function zamknijWidok() {
+  const byl = !!widok;
   widok = null;
   $("widok").hidden = true;
   $("widok-tresc").innerHTML = "";
+  if (TELEFON) {
+    $("tresc").classList.remove("widok-otwarty");
+    if (byl) window.scrollTo(0, widokScrollY);
+  }
 }
 function widokWstecz() {
   if (widok && widok.kontener) { widok.kontener = null; widok.logi = null; rysujWidok(true); wczytajWidok(); }
@@ -985,7 +1220,7 @@ function widokWstecz() {
 }
 
 async function wczytajWidok() {
-  if (!widok || widok.laduje) return;
+  if (!widok || widok.laduje || ukryty()) return;
   const w = widok;
   w.laduje = true;
   w.ost = Date.now();
@@ -1134,7 +1369,7 @@ WIDOK.komendy = {
 
 // ---------- reguły „gdy → wtedy”: lista + kreator (malinka sprawdza je co 20 s; głosem „pokaż reguły”)
 const REG_NOWA = () => ({ id: "", nazwa: "", wl: true, sucho: true, warunek: null, okno: null, wtedy: [],
-  gdy: { typ: "pobrane", minuty: 10, mac: "", godz: "07:30", dni: [], filtr: "", tylko_miejsce: true, mnt: "/mnt/data", proc: 90 } });
+  gdy: { typ: "pobrane", minuty: 10, mac: "", godz: "07:30", dni: [], filtr: "", tylko_miejsce: true, mnt: "/mnt/data", proc: 90, godziny: 30 } });
 let rk = REG_NOWA();
 const REG_MIN = { nieobecnosc: [5, 10, 15, 30, 60], wraca: [30, 60, 120, 240], znika: [5, 10, 15, 30, 60],
   przed: [15, 30, 60, 120, 1440], usluga: [1, 5, 15, 30], serwer_wol: [2, 3, 5, 10] };
@@ -1159,6 +1394,7 @@ function regOpisGdy(g, d) {
     case "usluga": return `usługa nie działa ${regMin(g.minuty)}` + (g.filtr ? ` („${g.filtr}”)` : "");
     case "serwer_wol": return `serwer nie wstał ${regMin(g.minuty)} po WoL`;
     case "dysk": return `dysk ${g.mnt} ≥ ${g.proc}%`;
+    case "backup": return `backup starszy niż ${g.godziny} h lub nieudany` + (g.filtr ? ` („${g.filtr}”)` : "");
     default: return g.typ;
   }
 }
@@ -1215,7 +1451,9 @@ WIDOK.reguly = {
     if (g.typ === "godzina" || g.typ === "dzien_przed") param += `<div class="chipy"><input type="time" class="tekst" id="reg-godz" value="${esc(g.godz)}" style="flex:none;width:130px;min-height:36px;font-size:16px">
       ${g.typ === "godzina" ? DNI_PN.map((n, i) => chip((g.dni || []).includes(i), "reg-dzien", `data-d="${i}"`, n)).join("") : '<span class="mala przyg">dzień wcześniej, gdy jutro jest wydarzenie całodniowe (bez świąt)</span>'}</div>
       ${g.typ === "godzina" ? '<div class="mala przyg">Bez zaznaczonych dni = codziennie.</div>' : ""}`;
-    if (g.typ === "pobrane" || g.typ === "usluga") param += `<input type="text" class="tekst" id="reg-filtr" value="${esc(g.filtr || "")}" placeholder="Tylko gdy nazwa zawiera… (puste = każda)" style="width:100%;flex:none;min-height:36px">`;
+    if (g.typ === "backup") param += `<div class="chipy">${[30, 48, 72, 192].map((h) => chip(g.godziny === h, "reg-godziny", `data-h="${h}"`, h + " h")).join("")}
+      <span class="mala przyg">wiek w chwili raportu zdrowia; w tekście: {nazwa} {powod}</span></div>`;
+    if (g.typ === "pobrane" || g.typ === "usluga" || g.typ === "backup") param += `<input type="text" class="tekst" id="reg-filtr" value="${esc(g.filtr || "")}" placeholder="Tylko gdy nazwa zawiera… (puste = każda)" style="width:100%;flex:none;min-height:36px">`;
     if (g.typ === "przed") param += `<div class="chipy">${chip(g.tylko_miejsce, "reg-miejsce", "", "📍 tylko wydarzenia z miejscem")}
       <span class="mala przyg">w tekście: {nazwa} {miejsce} {pogoda} {parasol} {godzina}</span></div>`;
     if (g.typ === "dysk") param += `<div class="chipy">${[80, 85, 90, 95].map((p) => chip(g.proc === p, "reg-proc", `data-p="${p}"`, p + "%")).join("")}
@@ -1593,13 +1831,161 @@ document.addEventListener("click", (e) => {
   try { body = b.dataset.body ? JSON.parse(b.dataset.body) : {}; } catch { body = {}; }
   switch (b.dataset.akcja) {
     case "zakladka": przelacz(b.dataset.tab); break;
-    case "ekran-off": forcedUntil = 0; awakeUntil = 0; goSleep(); break;
+    case "ekran-off": if (TELEFON) break; forcedUntil = 0; awakeUntil = 0; goSleep(); break;
     case "sluchaj":
+      if (TELEFON) break;
       if (B && B.sluchaj) B.sluchaj(); else toast("Mikrofon działa tylko w appce na telefonie", true);
       break;
+    case "dobranoc": {
+      if (!TELEFON) break;
+      if (dobranocWysyla || document.getElementById("dobranoc")) {
+        toast("Odliczanie Dobranoc już trwa");
+        break;
+      }
+      if (!confirm("Uruchomić Dobranoc? Wyłączę stanowisko i serwer, a komputery uśpię lub wyłączę.")) break;
+      dobranocWysyla = true;
+      b.disabled = true;
+      api("/api/dobranoc", "POST", {})
+        .then((r) => {
+          const doMs = r && r.akcja && r.akcja.dobranoc && r.akcja.dobranoc.do_ms;
+          if (doMs) pokazDobranoc(doMs, r.odp || "");
+          else if (r && r.odp) toast(r.odp);
+        })
+        .catch((err) => toast(err.message, true))
+        .finally(() => {
+          dobranocWysyla = false;
+          if (b.isConnected) b.disabled = false;
+        });
+      break;
+    }
     case "serwer": akcjaPost(b, `/api/serwer/${b.dataset.cmd}`); break;
     case "gniazdo": akcjaPost(b, `/api/gniazdo/${encodeURIComponent(b.dataset.gniazdo)}/toggle`); break;
     case "wybierz-pc": wybranyPc = b.dataset.pc; pcRecznieDo = Date.now() + 10 * 60 * 1000; lsSet("pc", wybranyPc); if (dane[aktywna]) renderuj(aktywna, dane[aktywna], true); odswiezTeraz(); break;
+    case "wybierz-media": {
+      b.blur();   // bez tego chipyMedia widzi fokus w nagłówku i nie przestawia podświetlenia
+      if (rolkiStan.formOtwarty) rolkiZbierz();
+      mediaWidok = b.dataset.widok === "rolki" ? "rolki" : "serwer";
+      lsSet("mediaWidok", mediaWidok);
+      ostatniMediaChipy = "";
+      ostatniRolkiKlucz = "";
+      if (dane.media) renderuj("media", dane.media, true);
+      odswiezTeraz();
+      break;
+    }
+    case "rolki-filtr": {
+      if (rolkiStan.formOtwarty) rolkiZbierz();
+      rolkiStan.filtr = ROLKI_FILTRY.has(b.dataset.filtr) ? b.dataset.filtr : "wszystkie";
+      lsSet("rolkiFiltr", rolkiStan.filtr);
+      if (dane.media) renderuj("media", dane.media, true);
+      break;
+    }
+    case "rolka-nowa": {
+      const domTyp = rolkiStan.filtr === "wszystkie" ? "pomysl" : rolkiStan.filtr;
+      rolkiStan.formOtwarty = true;
+      rolkiStan.edytowanyId = null;
+      rolkiStan.szkic = rolkiNowySzkic(domTyp);
+      if (dane.media) renderuj("media", dane.media, true);
+      const t = $("rolka-tytul");
+      if (t) t.focus();
+      if (TELEFON) window.scrollTo({ top: 0, behavior: "smooth" });
+      break;
+    }
+    case "rolka-edytuj": {
+      const wpisy = (dane.media && dane.media.rolki && dane.media.rolki.wpisy) || [];
+      const w = wpisy.find((x) => x.id === b.dataset.id);
+      if (!w) break;
+      rolkiStan.formOtwarty = true;
+      rolkiStan.edytowanyId = w.id;
+      rolkiStan.szkic = { typ: w.typ, tytul: w.tytul || "", tresc: w.tresc || "", gra: w.gra || ROLKI_GRA_DOM, status: w.status || "nowy" };
+      if (dane.media) renderuj("media", dane.media, true);
+      const t = $("rolka-tytul");
+      if (t) t.focus();
+      if (TELEFON) window.scrollTo({ top: 0, behavior: "smooth" });
+      break;
+    }
+    case "rolka-anuluj": {
+      rolkiStan.formOtwarty = false;
+      rolkiStan.edytowanyId = null;
+      rolkiStan.szkic = null;
+      if (dane.media) renderuj("media", dane.media, true);
+      break;
+    }
+    case "rolka-typ": {
+      rolkiZbierz();
+      if (!rolkiStan.szkic) rolkiStan.szkic = rolkiNowySzkic();
+      rolkiStan.szkic.typ = b.dataset.typ;
+      document.querySelectorAll('[data-akcja="rolka-typ"]').forEach((el) => el.classList.toggle("aktywny", el.dataset.typ === b.dataset.typ));
+      break;
+    }
+    case "rolka-status-form": {
+      rolkiZbierz();
+      if (!rolkiStan.szkic) rolkiStan.szkic = rolkiNowySzkic();
+      rolkiStan.szkic.status = b.dataset.status;
+      document.querySelectorAll('[data-akcja="rolka-status-form"]').forEach((el) => el.classList.toggle("aktywny", el.dataset.status === b.dataset.status));
+      break;
+    }
+    case "rolka-zapisz": {
+      rolkiZbierz();
+      const s = rolkiStan.szkic || rolkiNowySzkic();
+      if (!s.tytul.trim()) {
+        toast("Wpisz tytuł", true);
+        const t = $("rolka-tytul");
+        if (t) t.focus();
+        break;
+      }
+      const payload = { typ: s.typ, tytul: s.tytul, tresc: s.tresc, gra: s.gra, status: s.status };
+      const sc = rolkiStan.edytowanyId ? `/api/rolki/${encodeURIComponent(rolkiStan.edytowanyId)}` : "/api/rolki";
+      akcjaPost(b, sc, payload, (r) => {
+        rolkiStan.formOtwarty = false;
+        rolkiStan.edytowanyId = null;
+        rolkiStan.szkic = null;
+        if (r && r.wpis) {
+          if (rolkiStan.filtr !== "wszystkie" && rolkiStan.filtr !== r.wpis.typ) {
+            rolkiStan.filtr = r.wpis.typ;
+            lsSet("rolkiFiltr", rolkiStan.filtr);
+          }
+          if (dane.media) {
+            const lista = (dane.media.rolki && Array.isArray(dane.media.rolki.wpisy) ? dane.media.rolki.wpisy : []).filter((x) => x.id !== r.wpis.id);
+            lista.unshift(r.wpis);
+            dane.media.rolki = { wpisy: lista };
+            renderuj("media", dane.media, true);
+          }
+        }
+        toast((r && r.msg) || "Zapisano");
+      });
+      break;
+    }
+    case "rolka-usun": {
+      const rid = b.dataset.id;
+      akcjaPost(b, `/api/rolki/${encodeURIComponent(rid)}/usun`, {}, (r) => {
+        if (rolkiStan.formOtwarty) rolkiZbierz();
+        if (rolkiStan.edytowanyId === rid) {
+          rolkiStan.formOtwarty = false;
+          rolkiStan.edytowanyId = null;
+          rolkiStan.szkic = null;
+        }
+        if (rolkiStan.rozwinietyId === rid) rolkiStan.rozwinietyId = null;
+        if (dane.media && dane.media.rolki && Array.isArray(dane.media.rolki.wpisy)) {
+          dane.media.rolki.wpisy = dane.media.rolki.wpisy.filter((x) => x.id !== rid);
+          renderuj("media", dane.media, true);
+        }
+        toast((r && r.msg) || "Usunięto");
+      });
+      break;
+    }
+    case "rolka-kopiuj": {
+      const wpisy = (dane.media && dane.media.rolki && dane.media.rolki.wpisy) || [];
+      const w = wpisy.find((x) => x.id === b.dataset.id);
+      if (!w || !w.tresc) { toast("Ten wpis nie ma jeszcze treści", true); break; }
+      kopiujTekst(w.tresc);
+      break;
+    }
+    case "rolka-rozwin": {
+      if (rolkiStan.formOtwarty) rolkiZbierz();
+      rolkiStan.rozwinietyId = rolkiStan.rozwinietyId === b.dataset.id ? null : b.dataset.id;
+      if (dane.media) renderuj("media", dane.media, true);
+      break;
+    }
     case "pc-cmd":
       akcjaPost(b, `/api/pc/${encodeURIComponent(b.dataset.pc)}/${b.dataset.cmd}`, body, (r) => {
         if (b.dataset.cmd === "speedtest") { wynikiSpeedPc[b.dataset.pc] = r; toast(`PC: ↓ ${r.pobieranieMbps} · ↑ ${r.wysylanieMbps} Mb/s`); }
@@ -1670,7 +2056,7 @@ document.addEventListener("click", (e) => {
         if (widok) { widok.ost = 0; wczytajWidok(); }
       });
       break;
-    case "reg-gdy": case "reg-min": case "reg-mac": case "reg-dzien": case "reg-okno": case "reg-miejsce": case "reg-proc":
+    case "reg-gdy": case "reg-min": case "reg-mac": case "reg-dzien": case "reg-okno": case "reg-miejsce": case "reg-proc": case "reg-godziny":
     case "reg-war": case "reg-war-lista": case "reg-sucho": case "reg-onoff": case "reg-gn": case "reg-dodaj-a": case "reg-usun-a": {
       regZbierz();
       const ds = b.dataset, i = Number(ds.i), g = rk.gdy;
@@ -1681,6 +2067,7 @@ document.addEventListener("click", (e) => {
       }
       if (ds.akcja === "reg-miejsce") g.tylko_miejsce = !g.tylko_miejsce;
       if (ds.akcja === "reg-proc") g.proc = Number(ds.p);
+      if (ds.akcja === "reg-godziny") g.godziny = Number(ds.h);
       if (ds.akcja === "reg-war") rk.warunek = ds.w ? { typ: ds.w, lista: ds.w === "lista" ? "zakupy" : undefined } : null;
       if (ds.akcja === "reg-war-lista" && rk.warunek) rk.warunek.lista = ds.l;
       if (ds.akcja === "reg-sucho") rk.sucho = !rk.sucho;
@@ -1776,6 +2163,14 @@ function wyslijSuwak(r) {
   return null;
 }
 document.addEventListener("input", (e) => {
+  if (e.target && (e.target.id === "rolka-tytul" || e.target.id === "rolka-gra" || e.target.id === "rolka-tresc")) {
+    rolkiZbierz();
+    if (e.target.id === "rolka-tresc") {
+      const licz = $("rolka-licznik");
+      if (licz) licz.textContent = `${e.target.value.length} / 10000`;
+    }
+    return;
+  }
   const r = e.target.closest("input[type=range][data-suwak]");
   if (!r) return;
   blokadaRenderu = Date.now() + 2000;
@@ -1786,6 +2181,31 @@ document.addEventListener("input", (e) => {
   suwakT = setTimeout(() => { const p = wyslijSuwak(r); if (p) p.catch((err) => toast(err.message, true)); }, 300);
 });
 document.addEventListener("change", (e) => {
+  const sel = e.target.closest && e.target.closest("select[data-rolka-status]");
+  if (sel) {
+    const rid = sel.dataset.rolkaStatus, nowy = sel.value;
+    const wpisy = (dane.media && dane.media.rolki && dane.media.rolki.wpisy) || [];
+    const przed = (wpisy.find((x) => x.id === rid) || {}).status;
+    sel.disabled = true;
+    api(`/api/rolki/${encodeURIComponent(rid)}/status`, "POST", { status: nowy })
+      .then((r) => {
+        if (r && r.wpis && dane.media && dane.media.rolki && Array.isArray(dane.media.rolki.wpisy)) {
+          if (rolkiStan.formOtwarty) rolkiZbierz();
+          const lista = dane.media.rolki.wpisy.filter((x) => x.id !== r.wpis.id);
+          lista.unshift(r.wpis);
+          dane.media.rolki.wpisy = lista;
+          renderuj("media", dane.media, true);
+        }
+        toast((r && r.msg) || "Zmieniono status");
+        setTimeout(odswiezTeraz, 400);
+      })
+      .catch((err) => {
+        if (przed) sel.value = przed;
+        toast(err.message, true);
+      })
+      .finally(() => { if (sel.isConnected) sel.disabled = false; });
+    return;
+  }
   const r = e.target.closest("input[type=range][data-suwak]");
   if (!r) return;
   clearTimeout(suwakT);
@@ -1874,6 +2294,7 @@ const GESTY = {
   },
 };
 window.jarvisGest = (g) => {
+  if (TELEFON) return;
   if (sleeping) {
     if (g === "dlon") { wake(wakeMin); pokazGest(g, ""); }
     return;
@@ -1932,18 +2353,20 @@ async function zapytajJarvisa(tekst) {
 }
 // „Dobranoc”: malinka sama wykona wyłączanie po odliczaniu; tu tylko licznik na ekranie i anulowanie dotknięciem
 let dobranocT = 0;
+let dobranocWysyla = false;
 function schowajDobranoc() {
   clearInterval(dobranocT);
   const el = document.getElementById("dobranoc");
   if (el) el.remove();
 }
-function pokazDobranoc(doMs) {
+function pokazDobranoc(doMs, odp = "") {
   schowajDobranoc();
   const el = document.createElement("div");
   el.id = "dobranoc";
   el.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.82);color:#e6eaf0;display:flex;" +
-    "flex-direction:column;align-items:center;justify-content:center;font:600 28px sans-serif;text-align:center";
+    "flex-direction:column;align-items:center;justify-content:center;padding:24px 20px;font:600 28px sans-serif;text-align:center";
   el.innerHTML = `<div>🌙 Dobranoc — wyłączam za <span id="dobranoc-s"></span> s</div>` +
+    (odp ? `<div class="dobranoc-odp">${esc(odp)}</div>` : "") +
     `<div style="font-size:18px;opacity:.75;margin-top:14px">Dotknij ekranu, żeby anulować</div>`;
   el.addEventListener("pointerdown", async (e) => {
     e.stopPropagation();
@@ -1962,6 +2385,7 @@ function pokazDobranoc(doMs) {
   dobranocT = setInterval(tik, 500);
 }
 window.jarvisGlos = (stan, tekst) => {
+  if (TELEFON) return;
   if (budzik.dzwoni && (stan === "wake" || stan === "czesciowy")) budzik.ciszaDo = Date.now() + 8000;
   if (stan === "wake") { wake(wakeMin); pokazGlos("Słucham…"); return; }
   if (stan === "czesciowy") { wake(wakeMin); pokazGlos(tekst + "…"); return; }
@@ -1972,6 +2396,7 @@ window.jarvisGlos = (stan, tekst) => {
 // kamera panelu: ktoś usiadł przy biurku / odszedł (twarz albo dłoń) -> malinka steruje gniazdem monitora
 // pierwsze siadanie danego dnia: malinka odsyła brief dnia -> dymek + czytanie na głos
 window.jarvisObecnosc = (jest) => {
+  if (TELEFON) return;
   api("/api/obecnosc", "POST", { twarz: !!jest }).then((r) => {
     const br = r && r.brief;
     if (!br || !br.odp) return;
@@ -1984,25 +2409,49 @@ window.jarvisObecnosc = (jest) => {
 
 async function heartbeat() {
   // stan telefonu zgłasza tylko appka; zwykła przeglądarka z otwartym panelem nie może go nadpisywać
-  if (!B) return;
+  if (TELEFON || !B) return;
   try { await api("/api/heartbeat", "POST", { battery: bateria(), sleeping }); } catch (e) { /* offline */ }
 }
 
 // ================================================================== start
-// Po przeładowaniu strony (np. co 6 h z appki) zostań w tym stanie, w jakim jest ekran telefonu
-const startowa = bateria();
-if (startowa && startowa.sleeping) goSleep();
-else if (B) try { B.setSleep(false); } catch (e) { /* j.w. */ }
+if (TELEFON) {
+  document.querySelectorAll('[data-akcja="sluchaj"], [data-akcja="ekran-off"]').forEach((el) => { el.hidden = true; });
+  const bDob = $("b-dobranoc");
+  if (bDob) bDob.hidden = false;
+} else {
+  // Po przeładowaniu strony (np. co 6 h z appki) zostań w tym stanie, w jakim jest ekran telefonu
+  const startowa = bateria();
+  if (startowa && startowa.sleeping) goSleep();
+  else if (B) try { B.setSleep(false); } catch (e) { /* j.w. */ }
+}
 
 przelacz("przeglad", false);
-tick(); loadDash(); pollScreen(); heartbeat(); startStrumien();
-ostatnio.przeglad = Date.now();
+tick();
+if (!ukryty()) {
+  loadDash(); pollScreen(); startStrumien();
+  ostatnio.przeglad = Date.now();
+}
+if (!TELEFON) heartbeat();
 setInterval(tick, 1000);
 setInterval(petla, 1000);
 let licznikPollu = 0;
-setInterval(() => { licznikPollu++; if (!strumienZywy || licznikPollu % 10 === 0) pollScreen(); }, 3000);  // zapas, gdy strumień milczy
-setInterval(() => { if (window.EventSource && Date.now() - strumienOstatni > 45000) { strumienZywy = false; startStrumien(); } }, 10000);
-setInterval(() => { if (widok && !sleeping && Date.now() - widok.ost >= (widok.kontener ? 5000 : WIDOK[widok.id].co)) wczytajWidok(); }, 1000);
-setInterval(heartbeat, 60000);
-let licznikSnu = 0;
-setInterval(() => { licznikSnu++; if (sleeping && licznikSnu % 10 === 0) loadDash(); }, 30000); // śpiąc: Przegląd co 5 min
+setInterval(() => { if (ukryty()) return; licznikPollu++; if (!strumienZywy || licznikPollu % 10 === 0) pollScreen(); }, 3000);  // zapas, gdy strumień milczy
+setInterval(() => { if (ukryty()) return; if (window.EventSource && Date.now() - strumienOstatni > 45000) { strumienZywy = false; startStrumien(); } }, 10000);
+setInterval(() => { if (ukryty()) return; if (widok && !sleeping && Date.now() - widok.ost >= (widok.kontener ? 5000 : WIDOK[widok.id].co)) wczytajWidok(); }, 1000);
+if (!TELEFON) {
+  setInterval(heartbeat, 60000);
+  let licznikSnu = 0;
+  setInterval(() => { licznikSnu++; if (sleeping && licznikSnu % 10 === 0) loadDash(); }, 30000); // śpiąc: Przegląd co 5 min
+} else {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") {
+      stopStrumien();
+    } else {
+      pollScreen();
+      startStrumien();
+      odswiezTeraz();
+      if (widok) { widok.ost = 0; wczytajWidok(); }
+    }
+  });
+  window.addEventListener("pagehide", stopStrumien);
+}
