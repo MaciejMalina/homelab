@@ -11,6 +11,7 @@
 #
 # Tryb pracy: tag „paperless-gpt” = ręcznie (podgląd i akceptacja w UI, http://serwer:8090),
 #             tag „paperless-gpt-auto” = automatycznie. Pola własne włącza się w UI: Settings.
+# Model do obrazów tworzy się raz:  printf "FROM qwen3.5:4b\nPARAMETER num_gpu 24\n" | (w kontenerze ai_ollama) ollama create qwen3.5:4b-ocr
 services:
   paperless-gpt:
     image: icereed/paperless-gpt:latest
@@ -39,7 +40,8 @@ services:
       # OCR robi Paperless (Tesseract). LLM-OCR tylko dla dokumentów z tagiem paperless-gpt-ocr-auto.
       OCR_PROVIDER: "llm"
       VISION_LLM_PROVIDER: "ollama"
-      VISION_LLM_MODEL: "qwen3.5:4b"            # qwen2.5vl:3b zwracał błąd przy obrazach na tej karcie
+      VISION_LLM_MODEL: "qwen3.5:4b-ocr"    # qwen3.5:4b z num_gpu 24: zostawia na karcie miejsce na obraz strony
+      IMAGE_MAX_TOTAL_PIXELS: "1500000"    # większy obraz to długie liczenie, mniejszy gorsze czytanie
       LOG_LEVEL: "info"
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -49,7 +51,7 @@ services:
       - ./db:/app/db                    # historia (cofanie zmian)
     ports:
       - "8090:8080"                     # 8080 na serwerze jest zajęty
-    mem_limit: 512m
+    mem_limit: 1536m               # 512m za mało: renderowanie strony do OCR zabijało kontener
     logging:
       driver: json-file
       options: { max-size: "5m", max-file: "2" }
