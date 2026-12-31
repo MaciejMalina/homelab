@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cotygodniowa synchronizacja bazy wiedzy "Enova" w Open WebUI (serwer).
 
-Źródła: repozytoria github.com/soneta oraz strony modułów z enova.pl. Wgrywane są tylko paczki,
+Źródła: repozytoria github.com/soneta, strony modułów z enova.pl oraz foldery Enova/Wiedza i Enova/Baza-wiedzy z Nextcloud. Wgrywane są tylko paczki,
 których treść się zmieniła. Skrypt rusza wyłącznie pliki, które sam dodał (state.json).
 """
 import hashlib, html, json, re, subprocess, sys, time, urllib.request, uuid
@@ -134,11 +134,32 @@ def site_bundles():
     return pack("enova-strona-moduly", blocks)
 
 
+def w_nc(*cmd):
+    return subprocess.run(["docker", "exec", "nextcloud", *cmd], capture_output=True, check=True, timeout=120).stdout
+
+
+def baza_bundles():
+    """Materiały wrzucone ręcznie (Nextcloud: Enova/Baza-wiedzy, także podfoldery): PDF i DOCX osobno, tekst w paczkach."""
+    katalog = "/var/www/html/data/admin/files/Enova/Baza-wiedzy"
+    nazwy = sorted(n for n in w_nc("find", katalog, "-type", "f", "-print0").decode().split("\0") if n)
+    out, blocks = {}, []
+    for sciezka in nazwy:
+        wzgledna = sciezka[len(katalog) + 1:]
+        rozsz = Path(wzgledna).suffix.lower()
+        if wzgledna == "CZYTAJ.md" or rozsz not in (".md", ".txt", ".pdf", ".docx"):
+            continue
+        dane = w_nc("cat", sciezka)
+        if rozsz in (".pdf", ".docx"):
+            out["enova-baza-" + wzgledna.replace("/", " - ").replace('"', "'")] = dane
+        else:
+            blocks.append(f"\n\n# Plik: Enova/Baza-wiedzy/{wzgledna}\n\n" + dane.decode("utf-8-sig", "replace"))
+    out.update(pack("enova-baza-notatki", blocks))
+    return out
+
+
 def wiedza_bundles():
     """Notatki, które Jarvis sam zebrał, i poprawki użytkownika (Nextcloud: Enova/Wiedza)."""
     katalog = "/var/www/html/data/admin/files/Enova/Wiedza"
-    def w_nc(*cmd):
-        return subprocess.run(["docker", "exec", "nextcloud", *cmd], capture_output=True, check=True, timeout=60).stdout
     nazwy = sorted(n for n in w_nc("find", katalog, "-maxdepth", "1", "-name", "*.md", "-print0").decode().split("\0") if n)
     blocks = []
     for sciezka in nazwy:
@@ -147,6 +168,9 @@ def wiedza_bundles():
                 if nazwa == "Zapamiętane.md" else "Notatka zebrana z internetu, niesprawdzona.")
         blocks.append(f"\n\n# Plik: Enova/Wiedza/{nazwa}\n{opis}\n\n" + w_nc("cat", sciezka).decode("utf-8-sig", "replace"))
     return pack("enova-wiedza", blocks)
+WLASNE = {"enova-wiedza": wiedza_bundles, "enova-baza": baza_bundles}
+
+
 def api(method, path, body=None, content_type="application/json", timeout=1800):
     req = urllib.request.Request(API + path, data=body, method=method,
                                  headers={"Authorization": "Bearer " + KEY.read_text().strip()})
@@ -166,12 +190,21 @@ def remove(file_id):
     api("POST", f"/knowledge/{KB}/file/remove?delete_file=true", json.dumps({"file_id": file_id}).encode())
 
 
-def upload(name, text):
+def skrot(dane):
+    return hashlib.sha256(dane if isinstance(dane, bytes) else dane.encode()).hexdigest()
+
+
+def upload(name, dane):
+    if not isinstance(dane, bytes):
+        dane = dane.encode()
+    typ = {".pdf": "application/pdf",
+           ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+    typ = typ.get(Path(name).suffix.lower(), "text/markdown")
     boundary = uuid.uuid4().hex
     body = (f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'
             f'{json.dumps({"knowledge_id": KB})}\r\n'
             f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
-            f'Content-Type: text/markdown\r\n\r\n').encode() + text.encode() + f"\r\n--{boundary}--\r\n".encode()
+            f'Content-Type: {typ}\r\n\r\n').encode() + dane + f"\r\n--{boundary}--\r\n".encode()
     for attempt in range(1, 4):
         preload()
         file_id = None
@@ -208,24 +241,28 @@ def main():
     REPOS.mkdir(parents=True, exist_ok=True)
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     # Częste sprawdzenie bez zmian nie łączy się z Open WebUI (ruch odsuwałby usypianie serwera).
-    if sys.argv[1:] == ["enova-wiedza"]:
-        nowe = {n: hashlib.sha256(t.encode()).hexdigest() for n, t in wiedza_bundles().items()}
-        stare = {n: v["sha"] for n, v in state.items() if v["source"] == "enova-wiedza"}
-        if nowe == stare or not nowe:
+    tylko = sys.argv[1:]  # "enova-wiedza": częste, tanie sprawdzenie samych notatek z Nextcloud
+    if tylko == ["enova-wiedza"]:
+        tylko = list(WLASNE)
+        try:
+            nowe = {n: skrot(t) for build in WLASNE.values() for n, t in build().items()}
+        except subprocess.CalledProcessError as e:  # np. Nextcloud dopiero wstaje
+            log(f"Nextcloud niedostępny, sprawdzę później ({e.returncode})")
+            return 0
+        if nowe == {n: v["sha"] for n, v in state.items() if v["source"] in WLASNE}:
             return 0
     linked = linked_ids()
     failed = False
     sources = [(f"soneta-{r}", lambda r=r, e=e: repo_bundles(r, e)) for r, e in SOURCES.items()]
     sources.append(("enova-strona", site_bundles))
-    sources.append(("enova-wiedza", wiedza_bundles))
-    tylko = sys.argv[1:]  # np. "enova-wiedza": częste, tanie sprawdzenie samych notatek
+    sources += WLASNE.items()
     if tylko:
         sources = [(n, b) for n, b in sources if n in tylko]
     zmiany = False
     for source, build in sources:
         try:
             bundles = build()
-            if not bundles:
+            if not bundles and source not in WLASNE:  # własny folder może być pusty
                 raise RuntimeError("brak plików")
         except Exception as e:
             log(f"{source}: pomijam, stare pliki zostają ({e})")
@@ -233,12 +270,12 @@ def main():
             continue
         ok = True
         for name, text in bundles.items():
-            digest = hashlib.sha256(text.encode()).hexdigest()
+            digest = skrot(text)
             old = state.get(name)
             if old and old["sha"] == digest and old["id"] in linked:
                 continue
             zmiany = True
-            log(f"wgrywam {name} ({len(text) // 1000} tys. znaków)")
+            log(f"wgrywam {name} ({len(text) // 1000} tys. znaków lub kB)")
             file_id = upload(name, text)
             if not file_id:
                 ok = False
