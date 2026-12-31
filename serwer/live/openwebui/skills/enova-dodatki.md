@@ -27,18 +27,34 @@ using (var session = login.CreateSession(readOnly: false, config: false, name: "
 }
 Brak Commit = rollback. Obiekt z innej sesji przenoś przez `session.Get(obiekt)`.
 
-## Worker i akcja w menu Czynności
-[assembly: Worker<MojWorker, Kontrahent>]
-public class MojWorker
+## Worker i akcja w menu Czynności (przepisuj ten układ)
+using System.Linq;
+using Soneta.Business;
+using Soneta.CRM;
+
+[assembly: Worker<OznaczVipWorker, Kontrahent>]     // rejestracja generyczna
+
+public class OznaczVipWorker
 {
     [Context] public Kontrahent[] Kontrahenci { get; set; }
 
-    [Action("Tytuł czynności")]
-    public object Wykonaj() { /* ... */ return null; }
+    [Action("Oznacz jako VIP")]
+    public void Oznacz()
+    {
+        using (var t = Kontrahenci[0].Session.Logout(editMode: true))
+        {
+            foreach (var k in Kontrahenci)
+                k.Nazwa += " (VIP)";
+            t.CommitUI();
+        }
+    }
 
-    public bool IsVisibleWykonaj() => true;   // opcjonalnie
+    public bool IsVisibleOznacz() => Kontrahenci?.Length > 0;
 }
-Pola i kolekcje na obcym typie dodawaj przez worker; nie zmieniaj modułów Sonety. W form.xml: `{Workers.Moj.Wlasciwosc}` (nazwa klasy bez „Worker”).
+W akcji z interfejsu pracujesz na sesji zaznaczonych obiektów: NIE twórz nowej sesji, NIE wołaj `session.Save()` i używaj `CommitUI()`, nie `Commit()`.
+Własna sesja i `Save()` są tylko dla kodu bez UI (zadania w tle, testy, konsola).
+Pola i kolekcje na obcym typie dodawaj przez worker; nie zmieniaj modułów Sonety. W form.xml: `{Workers.OznaczVip.Wlasciwosc}` (nazwa klasy bez „Worker”).
+Numeru wersji bibliotek Soneta nigdy nie wymyślaj: w plikach projektu zostaw `<WERSJA_Z_INSTALACJI>` i poproś o nią.
 
 ## Sprawdź przed oddaniem kodu
 - sesja w `using`; żadnych `Session`/`Row`/`Table` w polach statycznych ani między wątkami,
