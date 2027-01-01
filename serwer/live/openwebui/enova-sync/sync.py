@@ -11,6 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 REPOS = Path("/mnt/data/enova-sync/repos")
 STATE = ROOT / "state.json"
+BLEDY = ROOT / "bledy.json"  # skrót treści -> liczba przebiegów, w których nie weszła
+MAX_BLEDOW = 3  # potem częste sprawdzenie odpuszcza; próbuje dalej tylko cotygodniowy pełny przebieg
 KEY = ROOT / "api-key"
 LOCK = Path("/run/jarvis-locks/enova-sync.lock")  # idle-shutdown.sh: świeży *.lock = nie wyłączaj
 API = "http://127.0.0.1:3080/api/v1"
@@ -242,6 +244,9 @@ def main():
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     # Częste sprawdzenie bez zmian nie łączy się z Open WebUI (ruch odsuwałby usypianie serwera).
     tylko = sys.argv[1:]  # "enova-wiedza": częste, tanie sprawdzenie samych notatek z Nextcloud
+    czeste = bool(tylko)
+    bledy = json.loads(BLEDY.read_text()) if BLEDY.exists() else {}
+    porzucone = {d for d, n in bledy.items() if n >= MAX_BLEDOW} if czeste else set()
     if tylko == ["enova-wiedza"]:
         tylko = list(WLASNE)
         try:
@@ -249,7 +254,8 @@ def main():
         except subprocess.CalledProcessError as e:  # np. Nextcloud dopiero wstaje
             log(f"Nextcloud niedostępny, sprawdzę później ({e.returncode})")
             return 0
-        if nowe == {n: v["sha"] for n, v in state.items() if v["source"] in WLASNE}:
+        wlasne = {n: v["sha"] for n, v in state.items() if v["source"] in WLASNE}
+        if set(nowe.values()) <= set(wlasne.values()) | porzucone and set(wlasne) <= set(nowe):
             return 0
     linked = linked_ids()
     failed = False
@@ -274,15 +280,35 @@ def main():
             old = state.get(name)
             if old and old["sha"] == digest and old["id"] in linked:
                 continue
+            # Open WebUI odrzuca drugi raz tę samą treść ("Duplicate content"), więc nie próbujemy.
+            blizniak = next((n for n, v in state.items()
+                             if n != name and v["sha"] == digest and v["id"] in linked), None)
+            if blizniak:
+                if blizniak not in bundles:  # zmiana nazwy w źródle: przenosimy wpis, bez wgrywania
+                    if old and old["id"] in linked:
+                        remove(old["id"])
+                    state[name] = {**state.pop(blizniak), "source": source}
+                    STATE.write_text(json.dumps(state, indent=1))
+                else:
+                    log(f"pomijam {name}: ta sama treść co {blizniak}")
+                continue
+            if digest in porzucone:
+                continue
             zmiany = True
             log(f"wgrywam {name} ({len(text) // 1000} tys. znaków lub kB)")
             file_id = upload(name, text)
             if not file_id:
+                bledy[digest] = bledy.get(digest, 0) + 1
+                BLEDY.write_text(json.dumps(bledy, indent=1))
+                if bledy[digest] == MAX_BLEDOW:
+                    log(f"odpuszczam {name}: {MAX_BLEDOW} nieudane przebiegi; ponowię w pełnym przebiegu lub po zmianie pliku")
                 ok = False
                 failed = True
                 continue
             if old and old["id"] in linked:
                 remove(old["id"])
+            if bledy.pop(digest, None):
+                BLEDY.write_text(json.dumps(bledy, indent=1))
             state[name] = {"id": file_id, "sha": digest, "source": source}
             STATE.write_text(json.dumps(state, indent=1))
         if ok:  # paczki, które zniknęły ze źródła
