@@ -17,6 +17,7 @@ Konfiguracja przez zmienne środowiskowe:
   WAKE_TIMEOUT     ile sekund czekać na PC po wysłaniu pakietu, domyślnie 300
   WOL_REPEAT       co ile sekund powtarzać pakiet WoL podczas czekania, domyślnie 20
   UPSTREAM_TIMEOUT limit odczytu z backendu w sekundach (ładowanie modelu), domyślnie 600
+  STALL_TIMEOUT    po pierwszym fragmencie strumienia (SSE): ile sekund ciszy kończy go błędem, domyślnie 120
   KEEPALIVE        co ile sekund wysyłać komentarz SSE podczas czekania (stream), domyślnie 10
   HEALTH_PATH      domyślnie /health; wartość "tcp" = gotowość oznacza samo udane połączenie TCP z BACKEND_URL
 
@@ -63,6 +64,7 @@ WOL_PORT = env("WOL_PORT", 9, int)
 WAKE_TIMEOUT = env("WAKE_TIMEOUT", 300, float)
 WOL_REPEAT = env("WOL_REPEAT", 20, float)
 UPSTREAM_TIMEOUT = env("UPSTREAM_TIMEOUT", 600, float)
+STALL_TIMEOUT = env("STALL_TIMEOUT", 120, float)
 KEEPALIVE = env("KEEPALIVE", 10, float)
 HEALTH_PATH = str(env("HEALTH_PATH", "/health"))
 MODELS = [m.strip() for m in str(env("MODELS", "")).split(",") if m.strip()]
@@ -323,6 +325,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             conn, base = backend_conn(UPSTREAM_TIMEOUT)
             conn.request(self.command, base + self.path, body=body or None, headers=headers)
+            sock = conn.sock  # getresponse() potrafi odpiąć gniazdo od conn
             resp = conn.getresponse()
         except Exception as e:  # noqa: BLE001
             msg = "błąd połączenia z backendem: %s" % e
@@ -345,12 +348,26 @@ class Handler(BaseHTTPRequestHandler):
                     if k.lower() not in HOP_BY_HOP:
                         self.send_header(k, v)
                 self.end_headers()
+            sse = resp.status == 200 and "text/event-stream" in (resp.getheader("Content-Type") or "")
+            started = False
             while True:
-                chunk = resp.read1(8192)
+                try:
+                    chunk = resp.read1(8192)
+                except socket.timeout:
+                    limit = STALL_TIMEOUT if started and sse else UPSTREAM_TIMEOUT
+                    msg = "backend przestał odpowiadać (cisza %d s), odpowiedź jest niepełna" % limit
+                    log(msg)
+                    if sse:
+                        self.wfile.write(("\n\ndata: " + json.dumps({"error": {"message": msg}}) + "\n\n").encode())
+                    break
                 if not chunk:
                     break
                 self.wfile.write(chunk)
                 self.wfile.flush()
+                if sse and not started:
+                    # pierwszy fragment przyszedł: model załadowany, dłuższa cisza to zawieszenie
+                    started = True
+                    sock.settimeout(STALL_TIMEOUT)
         except (BrokenPipeError, ConnectionResetError):
             pass  # klient się rozłączył
         finally:
